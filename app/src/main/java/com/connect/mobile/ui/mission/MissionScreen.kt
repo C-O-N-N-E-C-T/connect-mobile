@@ -25,7 +25,6 @@ import com.connect.mobile.R
 import com.connect.mobile.data.session.StoredGrant
 import com.connect.mobile.ui.SyncBanner
 import com.connect.mobile.ui.common.ExpiryFormatter
-import com.connect.mobile.ui.common.SupplementaryDisclaimer
 
 /**
  * Field Rescuer Mode. Shown only after the OSP-73 biometric gate (RescuerAuthRoute); [expired] comes
@@ -82,7 +81,6 @@ fun MissionScreen(
         Button(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.mission_end_button))
         }
-        SupplementaryDisclaimer(modifier = Modifier.fillMaxWidth())
     }
 
     if (confirm) {

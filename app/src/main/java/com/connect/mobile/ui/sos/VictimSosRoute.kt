@@ -1,0 +1,77 @@
+package com.connect.mobile.ui.sos
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.connect.mobile.sos.SosState
+import com.connect.mobile.ui.common.ModalSheet
+import com.connect.mobile.ui.common.modalTransition
+import com.connect.mobile.ui.victim.VictimHomeScreen
+import kotlinx.coroutines.delay
+
+/** Geri sayım ve geçen süre ekranı bu aralıkla yenilenir. */
+private const val CLOCK_TICK_MS = 250L
+
+/**
+ * OSP-92 (#7): afetzede modunun SOS yüzeyi. Duruma göre üç ekrandan birini gösterir:
+ * - Countdown → "İyi misiniz?" (İyiyim / Yardım lazım)
+ * - SosActive → aktif SOS (geçen süre, basılı tutarak durdurma)
+ * - Off/Standby → ana ekran (manuel SOS düğmesi, mod değiştirme)
+ *
+ * OSP-95: SOS pencereleri alttan açılır ve aşağı kapanır; ana ekrana dönüş bu pencereyi kapatır.
+ */
+@Composable
+fun VictimSosRoute(
+    viewModel: SosViewModel,
+    onChangeMode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val sosState by viewModel.state.collectAsStateWithLifecycle()
+    val elapsedRealtimeNow by produceState(viewModel.elapsedRealtimeNow(), viewModel) {
+        while (true) {
+            value = viewModel.elapsedRealtimeNow()
+            delay(CLOCK_TICK_MS)
+        }
+    }
+
+    // Anahtar ekran türüdür: geri sayım sırasında her tikte animasyon tetiklenmez, yalnızca ekran değişince.
+    AnimatedContent(
+        targetState = sosState,
+        contentKey = ::screenKindOf,
+        transitionSpec = modalTransition<SosState> { screenKindOf(it) != ScreenKind.HOME },
+        label = "victim-sos",
+        modifier = modifier,
+    ) { s ->
+        when (s) {
+            is SosState.Countdown -> ModalSheet {
+                SosPromptScreen(
+                    remainingMs = countdownRemainingMs(s.deadlineElapsedMs, elapsedRealtimeNow),
+                    onImOk = viewModel::imOk,
+                    onNeedHelp = viewModel::needHelp,
+                )
+            }
+            is SosState.SosActive -> ModalSheet {
+                ActiveSosScreen(
+                    advertisingError = s.advertisingError,
+                    onStop = viewModel::stopSos,
+                )
+            }
+            SosState.Off, SosState.Standby -> VictimHomeScreen(
+                sosState = s,
+                onChangeMode = onChangeMode,
+                onManualSos = viewModel::manualSos,
+            )
+        }
+    }
+}
+
+private enum class ScreenKind { HOME, PROMPT, ACTIVE }
+
+private fun screenKindOf(state: SosState): ScreenKind = when (state) {
+    is SosState.Countdown -> ScreenKind.PROMPT
+    is SosState.SosActive -> ScreenKind.ACTIVE
+    SosState.Off, SosState.Standby -> ScreenKind.HOME
+}

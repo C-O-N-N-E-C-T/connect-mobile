@@ -66,7 +66,8 @@ class AppModeViewModel(
                     if (stored != AppMode.VICTIM) persist(AppMode.VICTIM)
                     RootUiState.InMode(AppMode.VICTIM)
                 }
-                stored != null -> RootUiState.InMode(stored)
+                // OSP-102: uygulama her açılışta mod seçimiyle başlar; kayıtlı mod otomatik açılmaz.
+                // Seçim yine kaydedilir (selectMode), ama açılışta kullanılmaz.
                 else -> RootUiState.ChooseMode
             }
             // SOS durumu Off dışına çıkarsa mod ne olursa olsun (seçim ekranı ya da Kurtarıcı) Afetzede'ye geç:

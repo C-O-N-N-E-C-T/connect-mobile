@@ -7,18 +7,18 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.connect.mobile.ui.AppModeViewModel
 import com.connect.mobile.ui.AppRoot
 import com.connect.mobile.ui.RescuerAuthRoute
 import com.connect.mobile.ui.RescuerAuthViewModel
+import com.connect.mobile.ui.sos.SosViewModel
+import com.connect.mobile.ui.sos.VictimSosRoute
 import com.connect.mobile.ui.theme.ConnectTheme
-import com.connect.mobile.ui.victim.VictimHomeScreen
 
 /** OSP-73: BiometricPrompt yalnızca FragmentActivity üzerinde çalışır (ComponentActivity'nin alt sınıfı). */
 class MainActivity : FragmentActivity() {
@@ -43,11 +43,14 @@ class MainActivity : FragmentActivity() {
                 AppRoot(
                     modeViewModel = modeViewModel,
                     victim = { onChangeMode ->
-                        // TODO(#7): gerçek SosController (#4) gelince aynı akış kullanılacak.
-                        val sosState by container.sosController.state.collectAsStateWithLifecycle()
+                        // OSP-92 (#7): SOS yüzeyi (geri sayım / aktif SOS / ana ekran). TODO(#4): gerçek
+                        // SosController gelince aynı ViewModel kullanılacak.
+                        val sosViewModel: SosViewModel = viewModel(
+                            factory = viewModelFactory { initializer { container.newSosViewModel() } },
+                        )
                         Scaffold { padding ->
-                            VictimHomeScreen(
-                                sosState = sosState,
+                            VictimSosRoute(
+                                viewModel = sosViewModel,
                                 onChangeMode = { onChangeMode() },
                                 modifier = Modifier.padding(padding).consumeWindowInsets(padding),
                             )

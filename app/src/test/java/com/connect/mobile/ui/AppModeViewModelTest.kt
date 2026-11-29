@@ -88,12 +88,14 @@ class AppModeViewModelTest {
         vm.selectMode(AppMode.VICTIM) // Loading'de seçim yok sayılır
         store.readGate!!.complete(Unit)
         runCurrent()
-        assertEquals(RootUiState.InMode(AppMode.RESCUER), vm.state.value)
+        // OSP-102: açılışta kayıtlı mod kullanılmaz, mod seçimi gösterilir.
+        assertEquals(RootUiState.ChooseMode, vm.state.value)
     }
 
-    @Test fun storedModeIsRestored() = runTest(dispatcher) {
-        assertEquals(RootUiState.InMode(AppMode.RESCUER), newVm(FakeStore(AppMode.RESCUER)).state.value)
-        assertEquals(RootUiState.InMode(AppMode.VICTIM), newVm(FakeStore(AppMode.VICTIM)).state.value)
+    // OSP-102: açılışta kayıtlı mod otomatik açılmaz; uygulama mod seçimiyle başlar.
+    @Test fun storedModeDoesNotSkipTheChooserAtLaunch() = runTest(dispatcher) {
+        assertEquals(RootUiState.ChooseMode, newVm(FakeStore(AppMode.RESCUER)).state.value)
+        assertEquals(RootUiState.ChooseMode, newVm(FakeStore(AppMode.VICTIM)).state.value)
     }
 
     @Test fun selectingPersistsTheMode() = runTest(dispatcher) {
@@ -142,12 +144,16 @@ class AppModeViewModelTest {
     }
 
     @Test fun clearFailureStillReturnsToChooserInMemory() = runTest(dispatcher) {
-        val store = FakeStore(AppMode.RESCUER).apply { failWrite = true }
+        val store = FakeStore()
         val vm = newVm(store)
+        runCurrent()
+        vm.selectMode(AppMode.RESCUER) // seçim yazılır (1. yazma)
+        advanceUntilIdle()
+        store.failWrite = true
         assertTrue(vm.changeMode())
         advanceUntilIdle()
         // Silme denendi ama başarısız: eski kayıt diskte kalır, ekran yine seçim ekranına döner.
-        assertEquals(1, store.writeAttempts)
+        assertEquals(2, store.writeAttempts)
         assertEquals(AppMode.RESCUER, store.stored)
         assertEquals(RootUiState.ChooseMode, vm.state.value)
     }
@@ -157,7 +163,7 @@ class AppModeViewModelTest {
         // SosActive gelir. Aktif SOS gizli kalmamalı.
         val store = FakeStore(AppMode.RESCUER)
         val vm = newVm(store)
-        assertEquals(RootUiState.InMode(AppMode.RESCUER), vm.state.value)
+        assertEquals(RootUiState.ChooseMode, vm.state.value)
         sos.value = SosState.SosActive(sessionId = 5, seq = 3, startedAtEpochMs = 0)
         runCurrent()
         assertEquals(RootUiState.InMode(AppMode.VICTIM), vm.state.value)
@@ -183,18 +189,20 @@ class AppModeViewModelTest {
     }
 
     @Test fun writeQueuedBeforeClearStillRuns() = runTest(dispatcher) {
-        val store = FakeStore(AppMode.RESCUER)
+        val store = FakeStore()
         val owner = ViewModelStore()
         val vm = ViewModelProvider.create(
             owner,
             viewModelFactory { initializer { AppModeViewModel(store, sos) } },
         )[AppModeViewModel::class]
         runCurrent()
+        vm.selectMode(AppMode.RESCUER)
+        advanceUntilIdle()
         vm.changeMode()
         owner.clear() // yazma işi daha gövdesine girmeden kapsam iptal edildi
         advanceUntilIdle()
         assertNull(store.stored)
-        assertEquals(listOf<AppMode?>(null), store.writes)
+        assertEquals(listOf<AppMode?>(AppMode.RESCUER, null), store.writes)
     }
 
     @Test fun victimCanLeaveOnlyWhenSosIsOff() = runTest(dispatcher) {
@@ -219,8 +227,11 @@ class AppModeViewModelTest {
     }
 
     @Test fun rescuerCanReturnToChooser() = runTest(dispatcher) {
-        val store = FakeStore(AppMode.RESCUER)
+        val store = FakeStore()
         val vm = newVm(store)
+        runCurrent()
+        vm.selectMode(AppMode.RESCUER)
+        advanceUntilIdle()
         assertTrue(vm.changeMode())
         assertEquals(RootUiState.ChooseMode, vm.state.value)
         assertFalse(vm.changeMode()) // seçim ekranındayken etkisiz

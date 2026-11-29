@@ -42,6 +42,7 @@ import com.connect.mobile.sync.EmptyOutboxStore
 import com.connect.mobile.system.BootWallFloor
 import com.connect.mobile.sync.ReconnectSync
 import com.connect.mobile.ui.AppModeViewModel
+import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.RescuerAuthViewModel
 import com.connect.mobile.util.AppLogger
 import kotlinx.coroutines.CancellationException
@@ -184,6 +185,13 @@ class AppContainer(context: Context) {
     }
 
     fun newAppModeViewModel() = AppModeViewModel(store = appModeStore, sosState = sosController.state, log = log)
+
+    // OSP-92 (#7): afetzede SOS ekranlarının ViewModel'i (FakeSosController ile; #4 gelince aynı arayüz).
+    fun newSosViewModel() = SosViewModel(
+        controller = sosController,
+        monotonicClock = monotonicClock,
+        wallClock = System::currentTimeMillis,
+    )
 
     fun newRescuerAuthViewModel() = RescuerAuthViewModel(
         login = LoginUseCase(
