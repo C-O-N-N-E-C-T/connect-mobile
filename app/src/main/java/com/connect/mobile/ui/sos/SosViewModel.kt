@@ -5,6 +5,7 @@ import com.connect.mobile.auth.grant.MonotonicClock
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sos.SosEvent
 import com.connect.mobile.sos.SosState
+import com.connect.mobile.sos.TriggerSource
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -31,6 +32,18 @@ class SosViewModel(
 
     /** Basılı tutularak onaylanan "Yayını durdur". */
     fun stopSos() = controller.send(SosEvent.StopSos)
+
+    /**
+     * Geliştirme yardımcısı: nöbetçiyi açıp sarsıntı tetikleyicisini gönderir (gerçek sensör #5'te bağlanacak).
+     * Yalnızca debug derlemesindeki düğmeden çağrılır.
+     */
+    fun debugTriggerCountdown() {
+        controller.send(SosEvent.StartStandby)
+        controller.send(SosEvent.Trigger(TriggerSource.SHAKE))
+    }
+
+    /** Geliştirme yardımcısı: nöbeti kapatır (mod değiştirme kilidini açar). */
+    fun debugStopStandby() = controller.send(SosEvent.StopStandby)
 
     /** Şu anki monoton saat (ms); geri sayım kalanını hesaplamak için. */
     fun elapsedRealtimeNow(): Long = monotonicClock.elapsedRealtimeMillis()

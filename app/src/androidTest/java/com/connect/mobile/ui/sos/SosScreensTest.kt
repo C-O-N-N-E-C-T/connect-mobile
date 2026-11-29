@@ -76,11 +76,13 @@ class SosScreensTest {
     @Test fun activeScreenShowsElapsedTimeAndAdvertisingError() {
         composeTestRule.setContent {
             ActiveSosScreen(
+                elapsedMs = 65_000L,
                 advertisingError = AdvertisingError.BLUETOOTH_OFF,
                 onStop = {},
             )
         }
         composeTestRule.onNodeWithText("SOS is active").assertIsDisplayed()
+        composeTestRule.onNodeWithText("01:05").assertIsDisplayed()
         composeTestRule
             .onNodeWithText("The broadcast could not start. Check Bluetooth and try again.")
             .assertIsDisplayed()

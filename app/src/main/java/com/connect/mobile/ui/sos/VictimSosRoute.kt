@@ -55,6 +55,7 @@ fun VictimSosRoute(
             }
             is SosState.SosActive -> ModalSheet {
                 ActiveSosScreen(
+                    elapsedMs = elapsedSinceMs(s.startedAtEpochMs, viewModel.wallNow()),
                     advertisingError = s.advertisingError,
                     onStop = viewModel::stopSos,
                 )
@@ -63,6 +64,12 @@ fun VictimSosRoute(
                 sosState = s,
                 onChangeMode = onChangeMode,
                 onManualSos = viewModel::manualSos,
+                debugTrigger = {
+                    DebugSosTriggerButton(
+                        onTrigger = viewModel::debugTriggerCountdown,
+                        onStopStandby = viewModel::debugStopStandby,
+                    )
+                },
             )
         }
     }

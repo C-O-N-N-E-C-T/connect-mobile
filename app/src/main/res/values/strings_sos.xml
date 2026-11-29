@@ -12,6 +12,9 @@
     <string name="victim_manual_sos">SOS</string>
     <string name="victim_manual_sos_desc">Send SOS now. Press and hold for 3 seconds.</string>
     <string name="victim_hold_hint">Press and hold the SOS button for 3 seconds to send an alert.</string>
+    <!-- OSP-107: mod değiştirme engeli, duruma göre ayrı açıklama. -->
+    <string name="victim_blocked_standby">Standby is on. Turn it off to change mode.</string>
+    <string name="victim_blocked_active">SOS is active. Stop SOS to change mode.</string>
     <!-- OSP-101: Victim ekranının rol logosu metni. -->
     <string name="victim_logo_text">VICTIM</string>
 

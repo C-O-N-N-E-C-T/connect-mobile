@@ -4,7 +4,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,11 +40,15 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import com.connect.mobile.R
 import com.connect.mobile.sos.AdvertisingError
 import com.connect.mobile.ui.common.EarthquakeWarningIcon
+import com.connect.mobile.ui.common.HeartPulseIcon
 import com.connect.mobile.ui.theme.ConnectPalette
 import kotlinx.coroutines.launch
 
@@ -65,6 +71,7 @@ fun SosPromptScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        HeartPulseIcon(size = 88.dp)
         Text(
             text = stringResource(R.string.sos_prompt_title),
             style = MaterialTheme.typography.headlineMedium,
@@ -99,6 +106,7 @@ fun SosPromptScreen(
  */
 @Composable
 fun ActiveSosScreen(
+    elapsedMs: Long,
     advertisingError: AdvertisingError?,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
@@ -114,6 +122,44 @@ fun ActiveSosScreen(
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(top = 16.dp).semantics { heading() },
         )
+        // Geçen süre: Jira kriteri (OSP-92) gereği görünür.
+        Text(
+            text = stringResource(R.string.sos_active_elapsed_label),
+            color = ConnectPalette.TextMuted,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Text(
+            text = formatDuration(elapsedMs),
+            color = ConnectPalette.Primary,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.06.em,
+        )
+        // Yayın durumu satırı.
+        Row(
+            modifier = Modifier
+                .padding(top = 16.dp)
+                .fillMaxWidth()
+                .background(Color.White, RoundedCornerShape(14.dp))
+                .border(1.dp, ConnectPalette.Divider, RoundedCornerShape(14.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.sos_active_broadcast_label),
+                color = ConnectPalette.Text,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = stringResource(
+                    if (advertisingError == null) R.string.sos_active_broadcast_on else R.string.sos_active_broadcast_off,
+                ),
+                color = if (advertisingError == null) ConnectPalette.Primary else ConnectPalette.Alert,
+                fontWeight = FontWeight.Bold,
+            )
+        }
         if (advertisingError != null) {
             Text(
                 text = stringResource(R.string.sos_active_error),

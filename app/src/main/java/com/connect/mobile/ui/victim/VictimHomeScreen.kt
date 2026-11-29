@@ -52,6 +52,8 @@ fun VictimHomeScreen(
     onChangeMode: () -> Unit,
     onManualSos: () -> Unit,
     modifier: Modifier = Modifier,
+    // Yalnızca debug derlemesinde dolu (geri sayım tetikleyicisi); release'te boş.
+    debugTrigger: @Composable () -> Unit = {},
 ) {
     val canChangeMode = sosState is SosState.Off
     val scope = rememberCoroutineScope()
@@ -114,12 +116,15 @@ fun VictimHomeScreen(
 
                 if (!canChangeMode) {
                     Text(
-                        text = stringResource(R.string.victim_change_mode_blocked),
+                        text = stringResource(
+                            if (sosState is SosState.Standby) R.string.victim_blocked_standby else R.string.victim_blocked_active,
+                        ),
                         color = ConnectPalette.Danger,
                         textAlign = TextAlign.Center,
                     )
                 }
                 ChangeModeButton(enabled = canChangeMode, onClick = onChangeMode)
+                debugTrigger()
             }
         }
 
