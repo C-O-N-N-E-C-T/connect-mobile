@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-84 (#1): Afetzede SOS metinleri (İngilizce varsayılan). Sahipleri: #1 (yer tutucular), #4/#5/#7 genişletir. Türkçesi: values-tr/strings_sos.xml -->
+<resources>
+    <!-- #5: sistem ayarlarındaki (bildirim erişimi) dinleyici adı. -->
+    <string name="sos_notification_listener_label">CONNECT earthquake alerts</string>
+
+    <string name="victim_home_title">Victim Mode</string>
+    <string name="victim_home_placeholder">Profile, readiness checklist and SOS screens will be added here.</string>
+    <string name="victim_sos_state">SOS status: %1$s</string>
+    <string name="victim_change_mode_blocked">To change mode, first stop the SOS and turn off standby.</string>
+
+    <string name="sos_state_off">Off</string>
+    <string name="sos_state_standby">Standby</string>
+    <string name="sos_state_countdown_shake">Countdown (strong shaking detected)</string>
+    <string name="sos_state_countdown_notification">Countdown (earthquake alert received)</string>
+    <string name="sos_state_active">SOS active</string>
+
+    <!-- #7: gerçek ekran yapılana kadar tam ekran uyarının yer tutucusu. -->
+    <string name="sos_alert_placeholder">Are you OK?</string>
+</resources>

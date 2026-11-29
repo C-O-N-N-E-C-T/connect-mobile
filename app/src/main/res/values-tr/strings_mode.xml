@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-84 (#1): mod seçimi ve navigasyon. Sahibi: kart #1. -->
+<resources>
+    <string name="mode_title">CONNECT\'i nasıl kullanacaksınız?</string>
+    <string name="mode_victim_button">Afetzede Modu</string>
+    <string name="mode_victim_description">Giriş gerekmez. Deprem öncesi hazırlanın; internet olmadan Bluetooth ile SOS gönderin.</string>
+    <string name="mode_rescuer_button">Saha Kurtarıcısı Modu</string>
+    <string name="mode_rescuer_description">Yetkili kurtarıcılar içindir. Göreve çıkmadan önce çevrimiçi giriş gerekir.</string>
+    <!-- Mod düğmesinin TalkBack etiketi: %1$s = başlık, %2$s = açıklama. -->
+    <string name="mode_button_a11y">%1$s. %2$s</string>
+    <string name="mode_change">Mod değiştir</string>
+</resources>

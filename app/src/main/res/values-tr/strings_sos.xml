@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-84 (#1): Afetzede SOS metinleri. Sahipleri: #1 (yer tutucular), #4/#5/#7 genişletir. -->
+<resources>
+    <!-- #5: sistem ayarlarındaki (bildirim erişimi) dinleyici adı. -->
+    <string name="sos_notification_listener_label">CONNECT deprem uyarıları</string>
+
+    <string name="victim_home_title">Afetzede Modu</string>
+    <string name="victim_home_placeholder">Profil, hazırlık listesi ve SOS ekranları buraya eklenecek.</string>
+    <string name="victim_sos_state">SOS durumu: %1$s</string>
+    <string name="victim_change_mode_blocked">Mod değiştirmek için önce SOS\'u durdurun ve nöbeti kapatın.</string>
+
+    <string name="sos_state_off">Kapalı</string>
+    <string name="sos_state_standby">Nöbette</string>
+    <string name="sos_state_countdown_shake">Geri sayım (şiddetli sarsıntı algılandı)</string>
+    <string name="sos_state_countdown_notification">Geri sayım (deprem uyarısı alındı)</string>
+    <string name="sos_state_active">SOS aktif</string>
+
+    <!-- #7: gerçek ekran yapılana kadar tam ekran uyarının yer tutucusu. -->
+    <string name="sos_alert_placeholder">İyi misiniz?</string>
+</resources>
