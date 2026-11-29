@@ -25,7 +25,11 @@ import com.connect.mobile.ui.mission.LockedScreen
 import com.connect.mobile.ui.mission.MissionScreen
 
 @Composable
-fun RescuerAuthRoute(viewModel: RescuerAuthViewModel) {
+fun RescuerAuthRoute(
+    viewModel: RescuerAuthViewModel,
+    // OSP-84: mod seçimine dönüş; yalnızca giriş ekranında (LoginIdle) sunulur. null = düğme yok.
+    onChangeMode: (() -> Unit)? = null,
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val form by viewModel.form.collectAsStateWithLifecycle()
     val locked by viewModel.locked.collectAsStateWithLifecycle()
@@ -67,6 +71,7 @@ fun RescuerAuthRoute(viewModel: RescuerAuthViewModel) {
                 onPasswordChange = viewModel::onPasswordChange,
                 onSubmit = viewModel::submit,
                 modifier = modifier,
+                onChangeMode = onChangeMode,
             )
         }
     }

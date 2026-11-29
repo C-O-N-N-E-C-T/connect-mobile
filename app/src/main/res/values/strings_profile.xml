@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-84 (#1): boş iskelet (İngilizce varsayılan). Sahibi: kart #6 (Afetzede profili ve KVKK onay ekranı). Her metin hem burada hem values-tr/strings_profile.xml içinde olmalı. -->
+<resources>
+</resources>

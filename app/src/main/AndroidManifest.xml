@@ -8,6 +8,54 @@
     <!-- OSP-73: açılışta duvar saatini kaydet ve grant çapasını güncelle (süre uzatmaya karşı). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!--
+      OSP-84 (#1, K7): Sprint 5 izinlerinin tamamı bu ilk PR'da tek seferde eklenir; diğer kartlar bu
+      dosyaya dokunmaz. Çalışma zamanı izinleri ilgili kartta (#3 hazırlık listesi) istenir.
+    -->
+    <!-- #10: BLE tarama (Android 12+). neverForLocation: tarama sonuçlarından konum türetilmez, bu yüzden
+         Android 12+ cihazlarda konum izni gerekmez. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <!-- #9: afetzede 18 baytlık SOS yayını (Android 12+). -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <!-- #3/#9/#10: Bluetooth adaptör durumunu okumak ve connectedDevice ön plan servis türü için (Android 12+). -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Android 11 ve altı (minSdk 26): eski Bluetooth izinleri; Android 12+ yukarıdakilerle değiştirildi. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <!-- Android 11 ve altında BLE taraması konum izni ister; Android 12+ için istenmez (neverForLocation). -->
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="30" />
+    <!-- #4/#9/#10: nöbetçi/yayın ve tarama ön plan servisleri (foregroundServiceType="connectedDevice"). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- #4/#7: kalıcı nöbetçi bildirimi ve yüksek öncelikli acil bildirim yedeği (Android 13+ çalışma zamanı izni). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- #4: ekran kapalıyken geri sayım gecikmesin diye zaman aşımlı PARTIAL_WAKE_LOCK. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- #4/#7: kilit ekranında tam ekran "İyiyim / Yardım Lazım" uyarısı (Android 14+ kullanıcı izni). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- #3: pil optimizasyonu istisnası isteği (onaylı karar). Deprem sonrası saatlerce süren SOS yayını ve
+         nöbet Doze'da durmamalı; istek yalnızca kullanıcı hazırlık listesinden açıkça başlatınca gösterilir. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+        tools:ignore="BatteryLife" />
+    <!-- #4/#7: geri sayım sırasında titreşimli uyarı (onaylı karar). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- BLE zorunlu değil: Kurtarıcı girişi BLE'siz cihazda da çalışır; #3 hazırlık listesi destek yoksa
+         açık uyarı gösterir. -->
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
+
     <application
         android:name=".ConnectApplication"
         android:allowBackup="false"
@@ -27,6 +75,43 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- OSP-84 (K7): tam ekran SOS uyarısı yer tutucusu. Sahibi: #7 (Cansu); #4 full-screen intent ile açar.
+             showWhenLocked/turnScreenOn: kilitli telefonda ekranı açıp kilit üstünde görünür (API 27+).
+             taskAffinity="" + excludeFromRecents: uygulamanın ana görevine karışmaz, son uygulamalarda kalmaz. -->
+        <activity
+            android:name=".ui.sos.SosAlertActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <!-- OSP-84 (K7): afetzede nöbetçi + SOS yayın ön plan servisi. Sahibi: #4 ve #9 (Eren). -->
+        <service
+            android:name=".sos.service.VictimSosService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- OSP-84 (K7): kurtarıcı BLE tarama ön plan servisi. Sahibi: #10 (Ömer Faruk). -->
+        <service
+            android:name=".rescuer.scan.RescuerScanService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- OSP-84 (K7): beyaz listeli deprem bildirimi dinleyicisi. Sahibi: #5 (Ömer Faruk). Yalnızca sistem
+             bağlanabilir (BIND_NOTIFICATION_LISTENER_SERVICE) ve kullanıcı ayarlardan erişim vermelidir. -->
+        <service
+            android:name=".sos.trigger.EarthquakeNotificationListener"
+            android:exported="false"
+            android:label="@string/sos_notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <!-- OSP-73: saat elle değiştirildiğinde grant çapasını monoton saatle güncelle (süre uzatmaya karşı). -->
         <receiver

@@ -69,6 +69,15 @@ kotlin {
     jvmToolchain(21)
 }
 
+// OSP-84 (K6): ortak SOS test vektörleri repo kökündeki protocol/test-vectors.json'dadır (app dışında;
+// backend de aynı dosyayı okur). Mutlak yol sistem özelliğiyle verilir ki test çalışma dizininden bağımsız
+// olsun; dosya girdi olarak bildirilir ki değiştiğinde testler önbellekten gelmeyip yeniden koşsun.
+val sosTestVectors = rootProject.file("protocol/test-vectors.json")
+tasks.withType<Test>().configureEach {
+    inputs.file(sosTestVectors).withPropertyName("sosTestVectors").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("connect.sosTestVectors", sosTestVectors.absolutePath)
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -99,6 +108,11 @@ dependencies {
     testImplementation(libs.ktor.client.mock)
 
     androidTestImplementation(libs.androidx.test.ext.junit)
+    // OSP-84 (K7): Compose UI testleri için altyapı (#6, #7, #8); sürümler Compose BOM'dan.
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
+    // ui-test-manifest, test Activity'sini debug manifestine ekler; release'e girmez.
+    debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.test.runner)
     // OSP-75: SQLCipher yalnızca cihaz testinde (DB başlığı şifreli mi?); uygulamaya Room/E8 ile girecek.
     androidTestImplementation(libs.sqlcipher.android)

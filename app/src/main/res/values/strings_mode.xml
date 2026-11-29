@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-84 (#1): mod seçimi ve navigasyon (İngilizce varsayılan). Sahibi: kart #1. Türkçesi: values-tr/strings_mode.xml -->
+<resources>
+    <string name="mode_title">How will you use CONNECT?</string>
+    <string name="mode_victim_button">Victim Mode</string>
+    <string name="mode_victim_description">No login needed. Prepare before an earthquake and send an SOS over Bluetooth without internet.</string>
+    <string name="mode_rescuer_button">Field Rescuer Mode</string>
+    <string name="mode_rescuer_description">For authorized rescuers. Online login is required before deployment.</string>
+    <!-- Mod düğmesinin TalkBack etiketi: %1$s = başlık, %2$s = açıklama. -->
+    <string name="mode_button_a11y">%1$s. %2$s</string>
+    <string name="mode_change">Change mode</string>
+</resources>

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-84 (#1): boş iskelet (İngilizce varsayılan). Sahibi: kart #8 / #10 (Saha Kurtarıcısı afetzede listesi ve BLE tarama). Her metin hem burada hem values-tr/strings_rescuer.xml içinde olmalı. -->
+<resources>
+</resources>

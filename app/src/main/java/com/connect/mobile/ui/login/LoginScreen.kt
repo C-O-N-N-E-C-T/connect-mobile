@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +45,8 @@ fun LoginScreen(
     onPasswordChange: (String) -> Unit,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
+    // OSP-84: mod seçimine dönüş; null ise düğme gösterilmez (varsayılan, mevcut çağıranlar değişmez).
+    onChangeMode: (() -> Unit)? = null,
 ) {
     val idle = state as? AuthUiState.LoginIdle
     val busy = idle == null
@@ -103,6 +106,14 @@ fun LoginScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 Text(stringResource(text))
+            }
+        }
+
+        // OSP-84: Kurtarıcı modundan çıkış yalnızca LoginIdle iken; giriş sürerken ya da görev aktifken
+        // mod değiştirilemez (yarım kalan oturum işlemi veya açık görev yanlışlıkla terk edilmesin).
+        if (idle != null && onChangeMode != null) {
+            TextButton(onClick = onChangeMode, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.mode_change))
             }
         }
 
