@@ -71,7 +71,7 @@ class SosAlertNotifier(private val context: Context) {
     private fun canUseFullScreenIntent(): Boolean =
         Build.VERSION.SDK_INT < FULL_SCREEN_INTENT_RUNTIME_SDK || notifications.canUseFullScreenIntent()
 
-    private fun ensureChannel() {
+    fun ensureChannel() {
         if (notifications.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
