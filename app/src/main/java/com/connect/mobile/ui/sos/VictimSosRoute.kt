@@ -28,6 +28,8 @@ fun VictimSosRoute(
     viewModel: SosViewModel,
     onChangeMode: () -> Unit,
     modifier: Modifier = Modifier,
+    // OSP-86 (#3): ana ekrandaki nöbet düğmeleri (Başlat / Durdur / Kontrol listesi); varsayılan boş.
+    standbyControls: @Composable () -> Unit = {},
 ) {
     val sosState by viewModel.state.collectAsStateWithLifecycle()
     val elapsedRealtimeNow by produceState(viewModel.elapsedRealtimeNow(), viewModel) {
@@ -71,6 +73,7 @@ fun VictimSosRoute(
                 sosState = s,
                 onChangeMode = onChangeMode,
                 onManualSos = viewModel::manualSos,
+                standbyControls = standbyControls,
                 debugTrigger = {
                     DebugSosTriggerButton(
                         onTrigger = viewModel::debugTriggerCountdown,

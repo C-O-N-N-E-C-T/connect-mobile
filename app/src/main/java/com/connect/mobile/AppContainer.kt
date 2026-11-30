@@ -36,12 +36,16 @@ import com.connect.mobile.data.supabase.LazyAuthGateway
 import com.connect.mobile.data.supabase.NotConfiguredAuthGateway
 import com.connect.mobile.data.supabase.SupabaseAuthGateway
 import com.connect.mobile.data.supabase.SupabaseKtAuthGateway
+import com.connect.mobile.readiness.ReadinessProbe
+import com.connect.mobile.readiness.StandbyReadiness
+import com.connect.mobile.readiness.system.AndroidReadinessProbe
 import com.connect.mobile.sos.FakeSosController
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sync.EmptyOutboxStore
 import com.connect.mobile.system.BootWallFloor
 import com.connect.mobile.sync.ReconnectSync
 import com.connect.mobile.ui.AppModeViewModel
+import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.RescuerAuthViewModel
 import com.connect.mobile.util.AppLogger
@@ -175,6 +179,11 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
     val sosController: SosController by lazy {
         FakeSosController(scope = appScope, monotonicClock = monotonicClock, wallClock = System::currentTimeMillis)
     }
+
+    // OSP-86: hazırlık okuması; OSP-87 servisi de bunu kullanır.
+    val readinessProbe: ReadinessProbe by lazy { AndroidReadinessProbe(appContext) }
+    val standbyReadiness by lazy { StandbyReadiness(readinessProbe) }
+    fun newReadinessViewModel() = ReadinessViewModel(probe = readinessProbe, sosController = sosController)
 
 
     // OSP-92 (#7): afetzede SOS ekranlarının ViewModel'i (FakeSosController ile; #4 gelince aynı arayüz).

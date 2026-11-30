@@ -1,4 +1,77 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OSP-84 (#1): boş iskelet (İngilizce varsayılan). Sahibi: kart #3 (Hazırlık kontrol listesi (izinler, Bluetooth, pil)). Her metin hem burada hem values-tr/strings_readiness.xml içinde olmalı. -->
+<!-- OSP-84 (#1) iskeleti, OSP-86 (#3) doldurdu: Afetzede hazırlık kontrol listesi (İngilizce varsayılan). Her metin hem burada hem values-tr/strings_readiness.xml içinde olmalı (ReadinessStringsParityTest). -->
 <resources>
+    <string name="readiness_title">Readiness checklist</string>
+    <string name="readiness_intro">Check these before an earthquake. Items marked \"Required\" must be ready to start standby.</string>
+    <string name="readiness_blocked_banner">Standby could not start. Fix the items marked \"Required\".</string>
+
+    <!-- Durum rozetleri; durum her zaman metinle de yazılır (yalnızca renge dayanılmaz). -->
+    <string name="readiness_status_ready">Ready</string>
+    <string name="readiness_status_missing">Missing</string>
+    <string name="readiness_status_warning">Warning</string>
+    <string name="readiness_status_not_applicable">Not needed</string>
+    <string name="readiness_status_unknown">Unknown</string>
+    <string name="readiness_status_deferred">Later</string>
+    <string name="readiness_required">Required for standby</string>
+    <string name="readiness_recommended">Recommended</string>
+    <!-- TalkBack: satır başlığı, durum ve açıklama tek cümle. -->
+    <string name="readiness_row_a11y">%1$s: %2$s. %3$s</string>
+
+    <string name="readiness_bt_permissions_title">Nearby devices (Bluetooth) permission</string>
+    <string name="readiness_bt_permissions_desc">Needed to send your SOS over Bluetooth.</string>
+    <string name="readiness_bt_permissions_install">Granted at install on this Android version.</string>
+    <string name="readiness_bt_radio_title">Bluetooth</string>
+    <string name="readiness_bt_radio_desc">Bluetooth must be on for the SOS signal to be sent.</string>
+    <string name="readiness_bt_radio_no_adapter">This device has no Bluetooth.</string>
+    <string name="readiness_location_title">Location permission</string>
+    <string name="readiness_location_desc_legacy">Requested on Android 11 and older, where it is used for Bluetooth scanning. Not needed to send your SOS.</string>
+    <string name="readiness_location_desc_na">Not needed on Android 12 and newer.</string>
+    <string name="readiness_notifications_title">Notifications</string>
+    <string name="readiness_notifications_desc">Shows the standby notification and the \"I\'m OK\" or \"I need help\" alert.</string>
+    <string name="readiness_notifications_sos_channel_off">SOS alerts are turned off. Turn them on so the \"I\'m OK\" or \"I need help\" alert can appear.</string>
+    <string name="readiness_listener_title">Earthquake alert access</string>
+    <string name="readiness_listener_desc">Optional. Starts the countdown when an official earthquake alert arrives. Shake and manual SOS work without it.</string>
+    <string name="readiness_listener_restricted">If the switch is greyed out, open App info, then the ⋮ menu, and allow restricted settings. Menu names vary by version.</string>
+    <string name="readiness_fsi_title">Full-screen alerts</string>
+    <string name="readiness_fsi_desc">Shows the alert over the lock screen. Without it, a high-priority notification is shown.</string>
+    <string name="readiness_battery_title">Battery optimization</string>
+    <string name="readiness_battery_desc">Keeps standby running for hours without being stopped.</string>
+    <string name="readiness_advertiser_title">Bluetooth LE broadcast support</string>
+    <string name="readiness_advertiser_ready">This phone can broadcast SOS signals.</string>
+    <string name="readiness_advertiser_unsupported">This phone cannot broadcast Bluetooth LE signals. Standby cannot send an SOS from this phone.</string>
+    <string name="readiness_advertiser_uncertain">The phone reports limited broadcast support. SOS broadcast may not work.</string>
+    <string name="readiness_advertiser_unreadable">Could not be checked on this phone.</string>
+    <string name="readiness_advertiser_radio_off">Turn on Bluetooth to check.</string>
+    <string name="readiness_hibernation_title">Pause app if unused</string>
+    <string name="readiness_hibernation_desc">Stops Android from pausing CONNECT or removing its permissions after months without use.</string>
+    <string name="readiness_microphone_title">Microphone</string>
+    <string name="readiness_microphone_desc">Will come with Activity Detection (E7). Not requested now.</string>
+
+    <string name="readiness_action_allow">Allow</string>
+    <string name="readiness_action_open_settings">Open settings</string>
+    <string name="readiness_action_turn_on">Turn on</string>
+    <string name="readiness_action_app_settings">Open app settings</string>
+    <string name="readiness_action_failed">Settings could not be opened on this device.</string>
+
+    <!-- Üretici ipuçları: kesin menü yolu iddia edilmez. -->
+    <string name="readiness_tips_title">Manufacturer battery tips</string>
+    <string name="readiness_tip_samsung">Samsung (One UI): in Battery settings, add CONNECT to \"Never sleeping apps\", and set the app\'s battery usage to \"Unrestricted\". Menu names vary by version.</string>
+    <string name="readiness_tip_xiaomi">Xiaomi / Redmi / POCO (MIUI, HyperOS): in App info, turn on \"Autostart\" and set battery saver to \"No restrictions\". Menu names vary by version.</string>
+    <string name="readiness_tip_generic">Some phones stop background apps. In App info, allow background activity or choose \"Unrestricted\" battery use. Menu names vary by manufacturer.</string>
+
+    <!-- Cihaz bilgisi (K8 verisi; kopyalanabilir). -->
+    <string name="readiness_device_title">Device info</string>
+    <string name="readiness_device_model">Model: %1$s %2$s</string>
+    <string name="readiness_device_android">Android %1$s (API %2$d)</string>
+    <string name="readiness_device_multi_adv">Multiple advertisement: %1$s</string>
+    <string name="readiness_device_ext_adv">Extended advertising: %1$s</string>
+    <string name="readiness_device_advertiser">LE advertiser: %1$s</string>
+    <string name="readiness_value_yes">Yes</string>
+    <string name="readiness_value_no">No</string>
+    <string name="readiness_value_unknown">Unknown</string>
+
+    <string name="readiness_start_standby">Start standby</string>
+    <string name="readiness_stop_standby">Stop standby</string>
+    <string name="readiness_open_checklist">Readiness checklist</string>
+    <string name="readiness_back">Back</string>
 </resources>
