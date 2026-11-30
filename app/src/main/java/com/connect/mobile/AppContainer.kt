@@ -45,6 +45,7 @@ import com.connect.mobile.sync.EmptyOutboxStore
 import com.connect.mobile.system.BootWallFloor
 import com.connect.mobile.sync.ReconnectSync
 import com.connect.mobile.ui.AppModeViewModel
+import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.RescuerAuthViewModel
 import com.connect.mobile.util.AppLogger
@@ -182,6 +183,7 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
     // OSP-86: hazırlık okuması; OSP-87 servisi de bunu kullanır.
     val readinessProbe: ReadinessProbe by lazy { AndroidReadinessProbe(appContext) }
     val standbyReadiness by lazy { StandbyReadiness(readinessProbe) }
+    fun newReadinessViewModel() = ReadinessViewModel(probe = readinessProbe, sosController = sosController)
 
 
     // OSP-92 (#7): afetzede SOS ekranlarının ViewModel'i (FakeSosController ile; #4 gelince aynı arayüz).
