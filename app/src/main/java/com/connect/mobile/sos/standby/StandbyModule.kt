@@ -10,6 +10,7 @@ import com.connect.mobile.sos.standby.system.AndroidCountdownWakeLock
 import com.connect.mobile.sos.standby.system.AndroidStandbyHost
 import com.connect.mobile.sos.standby.system.DataStoreSosStateStore
 import com.connect.mobile.sos.standby.system.NotifierCountdownAlert
+import com.connect.mobile.sos.standby.system.WorkManagerSelfCheckScheduler
 import com.connect.mobile.ui.sos.SosAlertNotifier
 import com.connect.mobile.util.AppLogger
 import kotlinx.coroutines.CoroutineScope
@@ -49,7 +50,7 @@ object StandbyModule {
             wakeLock = AndroidCountdownWakeLock(appContext),
             alert = NotifierCountdownAlert(SosAlertNotifier(appContext)),
             broadcaster = LoggingSosBroadcaster(log, monotonicClock),
-            selfCheck = SelfCheckScheduler.NONE,
+            selfCheck = WorkManagerSelfCheckScheduler(appContext),
             log = log,
             batteryExemptNow = { readinessProbe.snapshot().ignoringBatteryOptimizations },
         )
