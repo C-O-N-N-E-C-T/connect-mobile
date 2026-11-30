@@ -17,12 +17,13 @@ import com.connect.mobile.readiness.SettingsTarget
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sos.SosEvent
 import com.connect.mobile.sos.SosState
+import com.connect.mobile.sos.TriggerSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -56,7 +57,7 @@ class ReadinessViewModelTest {
 
     private class RecordingSosController : SosController {
         val events = mutableListOf<SosEvent>()
-        override val state: StateFlow<SosState> = MutableStateFlow(SosState.Off)
+        override val state = MutableStateFlow<SosState>(SosState.Off)
         override fun send(event: SosEvent) {
             events += event
         }
@@ -93,8 +94,23 @@ class ReadinessViewModelTest {
     }
 
     @Test fun stopSendsStopStandby() = runTest(dispatcher) {
+        sos.state.value = SosState.Standby
         vm(FakeProbe(ready(34))).stopStandby()
         assertEquals(listOf<SosEvent>(SosEvent.StopStandby), sos.events)
+    }
+
+    @Test fun stopDoesNothingOutsideStandby() = runTest(dispatcher) {
+        val vm = vm(FakeProbe(ready(34)))
+        for (state in listOf(
+            SosState.Off,
+            SosState.Countdown(TriggerSource.SHAKE, 1_000),
+            SosState.SosActive(sessionId = 1, seq = 0, startedAtEpochMs = 0),
+        )) {
+            sos.state.value = state
+            vm.stopStandby()
+        }
+        // Geri sayım aynı karede başladıysa "Nöbeti durdur" onu sessizce iptal etmemeli.
+        assertTrue(sos.events.isEmpty())
     }
 
     @Test fun permanentlyDeniedBluetoothSwitchesToAppDetails() = runTest(dispatcher) {
@@ -154,11 +170,34 @@ class ReadinessViewModelTest {
         assertEquals(ReadinessStatus.READY, vm.item(ReadinessItemId.APP_HIBERNATION).status)
     }
 
-    @Test fun hangingHibernationReadTimesOutAsUnknown() = runTest(dispatcher) {
-        val vm = vm(FakeProbe(ready(34)))
+    @Test fun hangingHibernationReadIsAbandonedAfterTheTimeoutAndKeepsTheLastValue() = runTest(dispatcher) {
+        val probe = FakeProbe(ready(34))
+        val vm = vm(probe)
         vm.refresh()
+        probe.hibernation.complete(HibernationFact.API_31)
+        runCurrent()
+        assertEquals(ReadinessStatus.MISSING, vm.item(ReadinessItemId.APP_HIBERNATION).status)
+
+        val hanging = CompletableDeferred<HibernationFact>()
+        probe.hibernation = hanging
+        vm.refresh()
+        advanceTimeBy(ReadinessViewModel.HIBERNATION_TIMEOUT_MS + 1)
+        // Zaman aşımı: son bilinen değer korunur (ERROR/UNKNOWN'a düşmez).
+        assertEquals(ReadinessStatus.MISSING, vm.item(ReadinessItemId.APP_HIBERNATION).status)
+        // Bırakılan okuma sonradan gelse de raporu değiştirmez.
+        hanging.complete(HibernationFact.DISABLED)
         advanceUntilIdle()
-        assertEquals(ReadinessStatus.UNKNOWN, vm.item(ReadinessItemId.APP_HIBERNATION).status)
+        assertEquals(ReadinessStatus.MISSING, vm.item(ReadinessItemId.APP_HIBERNATION).status)
+    }
+
+    @Test fun slowHibernationReadJustBeforeTheTimeoutStillCounts() = runTest(dispatcher) {
+        val probe = FakeProbe(ready(34))
+        val vm = vm(probe)
+        vm.refresh()
+        advanceTimeBy(ReadinessViewModel.HIBERNATION_TIMEOUT_MS - 1)
+        probe.hibernation.complete(HibernationFact.DISABLED)
+        runCurrent()
+        assertEquals(ReadinessStatus.READY, vm.item(ReadinessItemId.APP_HIBERNATION).status)
     }
 
     @Test fun refreshReadsTheProbeEveryTime() = runTest(dispatcher) {

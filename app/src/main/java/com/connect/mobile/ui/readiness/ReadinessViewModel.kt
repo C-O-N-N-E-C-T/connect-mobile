@@ -13,6 +13,7 @@ import com.connect.mobile.readiness.ReadinessReport
 import com.connect.mobile.readiness.StandbyGate
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sos.SosEvent
+import com.connect.mobile.sos.SosState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,8 +70,9 @@ class ReadinessViewModel(
         publish(probe.snapshot())
         hibernationJob?.cancel()
         hibernationJob = viewModelScope.launch {
+            // Zaman aşımında son bilinen değer korunur: tek bir yavaş okuma iyi bir satırı UNKNOWN yapmaz.
             hibernation = withTimeoutOrNull(HIBERNATION_TIMEOUT_MS) { probe.unusedAppRestrictions() }
-                ?: HibernationFact.ERROR
+                ?: hibernation
             publish(lastFacts)
         }
     }
@@ -107,8 +109,13 @@ class ReadinessViewModel(
         }
     }
 
-    /** "Nöbeti durdur": Standby → Off. */
-    fun stopStandby() = sosController.send(SosEvent.StopStandby)
+    /**
+     * "Nöbeti durdur": Standby → Off. Yalnızca hâlâ Standby'daysa gönderilir; aynı karede başlayan bir geri
+     * sayımı (StopStandby onu da iptal eder) kullanıcı görmeden iptal etmesin.
+     */
+    fun stopStandby() {
+        if (sosController.state.value is SosState.Standby) sosController.send(SosEvent.StopStandby)
+    }
 
     /** Liste kapatılınca başlatma reddi bandı kaldırılır (sonraki açılışta eski bant görünmesin). */
     fun clearBlocked() {
@@ -132,8 +139,8 @@ class ReadinessViewModel(
         return ReadinessUiState(report = report, blockedBy = blockedBy, canStartStandby = missing.isEmpty())
     }
 
-    private companion object {
-        /** 26–29'da Play backport servisine bağlanma takılırsa satır UNKNOWN kalır. */
+    internal companion object {
+        /** 26–29'da Play backport servisine bağlanma takılırsa okuma bırakılır (son değer korunur). */
         const val HIBERNATION_TIMEOUT_MS = 10_000L
     }
 }

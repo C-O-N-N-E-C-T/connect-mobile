@@ -40,13 +40,23 @@ fun VictimRoute(
     val sosState by sosViewModel.state.collectAsStateWithLifecycle()
     val sosIdle = sosState is SosState.Off || sosState is SosState.Standby
     var checklistRequested by rememberSaveable { mutableStateOf(false) }
+    // SOS, Off/Standby dışına çıktı mı (geri dönüşte de bayrak bir kez daha sıfırlanır).
+    var leftIdle by rememberSaveable { mutableStateOf(false) }
     val showChecklist = checklistRequested && sosIdle
 
     LaunchedEffect(sosIdle) {
-        if (!sosIdle) {
+        if (!sosIdle || leftIdle) {
+            // Geri sayım/aktif SOS başladı ya da bitti: liste kapanır, "İyiyim" ana ekrana döner.
             checklistRequested = false
             readinessViewModel.clearBlocked()
         }
+        leftIdle = !sosIdle
+    }
+
+    // Çıkış animasyonundaki ana ekrana gelen geç dokunuş, SOS sürerken listeyi yeniden istemesin.
+    val openChecklist = {
+        val now = sosViewModel.state.value
+        if (now is SosState.Off || now is SosState.Standby) checklistRequested = true
     }
 
     val closeChecklist = {
@@ -81,10 +91,10 @@ fun VictimRoute(
                         sosState = sosState,
                         onStartStandby = {
                             // Kapı reddederse liste açılır ve engelleyen maddeler bantla gösterilir.
-                            if (!readinessViewModel.startStandby()) checklistRequested = true
+                            if (!readinessViewModel.startStandby()) openChecklist()
                         },
                         onStopStandby = readinessViewModel::stopStandby,
-                        onOpenChecklist = { checklistRequested = true },
+                        onOpenChecklist = openChecklist,
                     )
                 },
             )
