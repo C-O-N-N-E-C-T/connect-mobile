@@ -108,13 +108,17 @@ fun ConnectCard(
 
 /** Tüm ekranı ortalayan kaydırılabilir sütun (küçük ekranlarda taşmayı önler). */
 @Composable
-fun CenteredScrollColumn(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun CenteredScrollColumn(
+    modifier: Modifier = Modifier,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Center,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = verticalArrangement,
         horizontalAlignment = Alignment.CenterHorizontally,
         content = content,
     )

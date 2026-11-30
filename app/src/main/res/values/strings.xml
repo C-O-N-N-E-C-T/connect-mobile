@@ -15,7 +15,7 @@
     <string name="login_submit">Sign in</string>
     <string name="login_online_note">Online login is required before starting a mission.</string>
     <!-- OSP-94: giriş kartı başlığı (web ile aynı yapı). Büyük harf metin olarak tutulur. -->
-    <string name="login_system_label">DISASTER COORDINATION INFORMATION SYSTEM</string>
+    <string name="login_system_label">DISASTER COORDINATION SYSTEM</string>
     <string name="login_footer">This system is for authorized users only. All access is logged.</string>
     <string name="login_logged_out">You have been logged out.</string>
     <string name="login_progress_signing_in">Signing in…</string>

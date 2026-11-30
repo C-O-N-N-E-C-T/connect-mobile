@@ -2,20 +2,26 @@ package com.connect.mobile.ui.sos
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -101,7 +107,7 @@ fun SosPromptScreen(
 }
 
 /**
- * Aktif SOS ekranı (eski düzen, yeniden boyutlandırılmış): uyarı işareti, başlık, durdurma ipucu ve
+ * Aktif SOS ekranı: uyarı işareti, başlık, geçen süre, yayın satırı (yanıp sönen durum noktası) ve
  * basılı tutarak durdurma düğmesi. Yayın hatası varsa kısa bir mesaj gösterilir.
  */
 @Composable
@@ -122,7 +128,6 @@ fun ActiveSosScreen(
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(top = 16.dp).semantics { heading() },
         )
-        // Geçen süre: Jira kriteri (OSP-92) gereği görünür.
         Text(
             text = stringResource(R.string.sos_active_elapsed_label),
             color = ConnectPalette.TextMuted,
@@ -136,30 +141,10 @@ fun ActiveSosScreen(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 0.06.em,
         )
-        // Yayın durumu satırı.
-        Row(
-            modifier = Modifier
-                .padding(top = 16.dp)
-                .fillMaxWidth()
-                .background(Color.White, RoundedCornerShape(14.dp))
-                .border(1.dp, ConnectPalette.Divider, RoundedCornerShape(14.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = stringResource(R.string.sos_active_broadcast_label),
-                color = ConnectPalette.Text,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                text = stringResource(
-                    if (advertisingError == null) R.string.sos_active_broadcast_on else R.string.sos_active_broadcast_off,
-                ),
-                color = if (advertisingError == null) ConnectPalette.Primary else ConnectPalette.Alert,
-                fontWeight = FontWeight.Bold,
-            )
-        }
+        BroadcastRow(
+            broadcastOn = advertisingError == null,
+            modifier = Modifier.padding(top = 16.dp).fillMaxWidth(),
+        )
         if (advertisingError != null) {
             Text(
                 text = stringResource(R.string.sos_active_error),
@@ -179,10 +164,51 @@ fun ActiveSosScreen(
     }
 }
 
+/** Yayın satırı: canlı (yanıp sönen) durum noktası; açıksa yeşil, hata varsa kırmızı. */
+@Composable
+private fun BroadcastRow(broadcastOn: Boolean, modifier: Modifier = Modifier) {
+    val statusColor = if (broadcastOn) BroadcastColors.Online else BroadcastColors.Offline
+    val pulse = rememberInfiniteTransition(label = "broadcast-pulse")
+    val dotAlpha by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(animation = tween(700), repeatMode = RepeatMode.Reverse),
+        label = "broadcast-dot",
+    )
+    Row(
+        modifier = modifier
+            .background(ConnectPalette.Surface, RoundedCornerShape(14.dp))
+            .border(1.dp, ConnectPalette.Divider, RoundedCornerShape(14.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .background(statusColor.copy(alpha = if (broadcastOn) dotAlpha else 1f), CircleShape),
+            )
+            Text(
+                text = stringResource(R.string.sos_active_broadcast_label),
+                color = ConnectPalette.Text,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Text(
+            text = stringResource(
+                if (broadcastOn) R.string.sos_active_broadcast_on else R.string.sos_active_broadcast_off,
+            ),
+            color = statusColor,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
 /**
- * Basılı tutarak durdurma düğmesi (eski kırmızı yuvarlatılmış görünüm). Basılı tutulduğunda düğmenin içinde
- * soldan sağa beyaz bir ilerleme dolar; 3 saniyede tamamlanınca titreşim verilir ve [onConfirmed] çağrılır.
- * Erken bırakılırsa ilerleme geri çekilir. TalkBack için uzun basış eylemi aynı onayı verir.
+ * Basılı tutarak durdurma düğmesi. Basılı tutulduğunda düğmenin içinde soldan sağa beyaz bir ilerleme dolar;
+ * 3 saniyede tamamlanınca titreşim verilir ve [onConfirmed] çağrılır. Erken bırakılırsa ilerleme geri çekilir.
+ * TalkBack için uzun basış eylemi aynı onayı verir.
  */
 @Composable
 fun HoldToStopButton(
@@ -247,4 +273,10 @@ fun HoldToStopButton(
             )
         }
     }
+}
+
+/** Yayın durumu renkleri: açık (yeşil) ve hata (kırmızı). */
+private object BroadcastColors {
+    val Online = Color(0xFF16A34A)
+    val Offline = Color(0xFFB91C1C)
 }

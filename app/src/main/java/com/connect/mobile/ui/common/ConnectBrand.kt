@@ -77,9 +77,10 @@ fun ConnectHeader(
         Text(
             text = stringResource(R.string.login_system_label),
             color = ConnectPalette.Alert,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.09.em,
+            lineHeight = 15.sp,
+            letterSpacing = 0.04.em,
             textAlign = TextAlign.Center,
         )
         Text(
