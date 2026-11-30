@@ -156,9 +156,23 @@ Not changed: the manifest, the version catalog, the Gradle files, `AppRoot`, `So
     permission names, are allowed.
 
 ### 6. Physical-device results (design §6.3): to be filled by the orchestrator
+Run on 2026-11-30, debug build bd33136 installed as an update (app data kept), Samsung Galaxy S24+
+(SM-S926B), Android 16 / API 36, One UI, Turkish locale. Short tour agreed with the user; no app crash
+in logcat (AndroidRuntime) during the whole session.
+
 | # | Step | Device / API | Result | Notes |
 |---|---|---|---|---|
-| | | | | |
+| 0 (12a) | androidTest `VictimRouteTest` | SM-S926B / 36 | PASS (2/2) | Run with `am instrument`; needs the screen unlocked |
+| 1 | "Start standby" without BT permission | SM-S926B / 36 | PASS | No crash; checklist with red banner, BT permission Missing |
+| 2 | BT "Allow" | SM-S926B / 36 | PASS | Single "Nearby devices" dialog; row Ready on return |
+| 4 | BT off/on from quick panel while the list is open | SM-S926B / 36 | PASS | Live update via `RECEIVER_NOT_EXPORTED` receiver confirmed; no UNSUPPORTED flash noticed |
+| 8 | Battery optimization | SM-S926B / 36 | PASS | System "ignore optimizations" dialog; Ready |
+| 12 | All required ready → Start / Stop standby | SM-S926B / 36 | PASS | Notifications allowed first (decision 1); Standby → Off |
+| 13 (D1) | Mute only "SOS alerts" | SM-S926B / 36 | NOT TESTABLE YET | The `sos_alerts` channel does not exist: `SosAlertNotifier.show()` has no caller on main (the OSP-87 service will call it), so Samsung shows no category. D1 is covered by unit tests; re-test in OSP-87 |
+| 3, 5, 6, 7, 9, 10, 11, 13 (old), 14 | — | — | Not run | Short tour; covered by unit tests only. Step 9a (API 26–30 location) needs an emulator (none installed) |
+
+Other notes: Cansu's `SosScreensTest` (not touched by OSP-86) fails 6/6 on this phone; it asserts English
+texts ("SOS is active") while the phone is Turkish. Left as is by the user's decision.
 
 Open points to watch on the device:
 - Step 4 / design §8: does `ACTION_STATE_CHANGED` reach the `RECEIVER_NOT_EXPORTED` receiver? Is
@@ -175,7 +189,11 @@ Open points to watch on the device:
 ### 7. K8 device data: to be filled by the orchestrator
 | Manufacturer / model | Android (API) | Multiple advertisement | Extended advertising | LE advertiser |
 |---|---|---|---|---|
-| | | | | |
+| samsung SM-S926B (Galaxy S24+, Eren) | 16 (36) | Yes | Yes | Yes |
+| Ömer Faruk's phone | — | — | — | — (pending) |
+
+Read from the app's "Device info" section (Bluetooth on). The 10-minute nRF Connect screen-on/off test of
+decision K8 was not done.
 
 ---
 
