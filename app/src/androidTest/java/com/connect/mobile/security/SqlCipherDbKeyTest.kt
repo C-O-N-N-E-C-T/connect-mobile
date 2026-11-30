@@ -25,7 +25,7 @@ import java.util.UUID
 /**
  * OSP-75 kabul kriteri: DbKeyProvider parolasıyla açılan SQLCipher DB'sinin dosya başlığı şifreli
  * (ilk 16 bayt "SQLite format 3\u0000" DEĞİL) ve aynı parolayla (yeni sağlayıcı örneği = yeniden
- * başlatma) tekrar açılabiliyor. SQLCipher yalnızca androidTest bağımlılığıdır (Room/E8 öncesi).
+ * başlatma) tekrar açılabiliyor. (OSP-85: SQLCipher artık uygulama bağımlılığı; Room testi EncryptedDatabaseDeviceTest.)
  *
  * Uygulamanın gerçek anahtar dosyasına ve alias'ına dokunmaz.
  */

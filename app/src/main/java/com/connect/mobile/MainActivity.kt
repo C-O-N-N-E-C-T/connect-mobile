@@ -38,6 +38,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // OSP-85: 30 gün temizliği + günlük işin zamanlanması (arka planda, süreç başına bir kez).
+        container.startLocalDataMaintenance()
         setContent {
             ConnectTheme {
                 AppRoot(

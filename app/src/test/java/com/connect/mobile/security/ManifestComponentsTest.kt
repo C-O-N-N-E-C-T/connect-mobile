@@ -106,4 +106,19 @@ class ManifestComponentsTest {
         assertEquals(listOf(".MainActivity"), exported)
         assertFalse(exported.contains(".ui.sos.SosAlertActivity"))
     }
+
+    /**
+     * OSP-85: WorkManager isteğe bağlı başlatılır (ConnectApplication = Configuration.Provider). Otomatik
+     * başlatıcı geri gelirse WorkManager iki kez yapılandırılmaya çalışılır ve kendi fabrikamız devre dışı
+     * kalır; bu yüzden kaldırma girdisi korunmalı. Sağlayıcı dışa açık olmamalı.
+     */
+    @Test fun workManagerAutoInitializerIsRemoved() {
+        val toolsNs = "http://schemas.android.com/tools"
+        val provider = component("provider", "androidx.startup.InitializationProvider")
+        assertEquals("false", provider.attr("exported"))
+        val metas = provider.getElementsByTagName("meta-data")
+        val wm = (0 until metas.length).map { metas.item(it) as Element }
+            .single { it.attr("name") == "androidx.work.WorkManagerInitializer" }
+        assertEquals("remove", wm.getAttributeNS(toolsNs, "node"))
+    }
 }

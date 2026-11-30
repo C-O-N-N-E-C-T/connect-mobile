@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    // OSP-85: Room derleyicisi KSP ile çalışır; Room eklentisi şema JSON'unu dışa aktarır.
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.androidx.room)
 }
 
 // local.properties is git-ignored (the repo is PUBLIC). Missing keys default to "" so the app still
@@ -69,6 +72,12 @@ kotlin {
     jvmToolchain(21)
 }
 
+// OSP-85: Room şeması (exportSchema = true) her sürüm için app/schemas/ altına yazılır ve repoya girer;
+// ileride migration yazılırken eski şema buradan okunur ve migration testleri buna dayanır.
+room {
+    schemaDirectory("$projectDir/schemas")
+}
+
 // OSP-84 (K6): ortak SOS test vektörleri repo kökündeki protocol/test-vectors.json'dadır (app dışında;
 // backend de aynı dosyayı okur). Mutlak yol sistem özelliğiyle verilir ki test çalışma dizininden bağımsız
 // olsun; dosya girdi olarak bildirilir ki değiştiğinde testler önbellekten gelmeyip yeniden koşsun.
@@ -102,6 +111,13 @@ dependencies {
     // OSP-73: kayıp telefon koruması (BiometricPrompt) ve onun istediği FragmentActivity.
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.fragment)
+    // OSP-85: şifreli yerel DB (Room + SQLCipher) ve 30 gün temizliği için günlük periyodik iş.
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+    implementation(libs.sqlcipher.android)
+    implementation(libs.androidx.sqlite)
+    implementation(libs.androidx.work.runtime)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -114,7 +130,5 @@ dependencies {
     // ui-test-manifest, test Activity'sini debug manifestine ekler; release'e girmez.
     debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.test.runner)
-    // OSP-75: SQLCipher yalnızca cihaz testinde (DB başlığı şifreli mi?); uygulamaya Room/E8 ile girecek.
-    androidTestImplementation(libs.sqlcipher.android)
-    androidTestImplementation(libs.androidx.sqlite)
+    // OSP-85: SQLCipher artık `implementation`; androidTest onu oradan alır, ayrıca eklenmez.
 }

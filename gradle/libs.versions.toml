@@ -15,7 +15,7 @@ androidxTestExtJunit = "1.3.0"
 androidxTestRunner = "1.7.0"
 # OSP-75: Android Keystore ana anahtarı + AEAD (Tink, doğrudan AndroidKeystore API).
 tink = "1.24.0"
-# OSP-75: yalnızca androidTest; SQLCipher dosya başlığı şifrelemesi doğrulaması (Room/E8 öncesi).
+# OSP-75'te androidTest'te doğrulandı; OSP-85'ten beri uygulamada (Room'un SupportSQLite fabrikası).
 sqlcipher = "4.20.0"
 androidxSqlite = "2.7.0"
 # OSP-73: BiometricPrompt (biyometri veya cihaz PIN/deseni).
@@ -23,10 +23,10 @@ biometric = "1.4.0-rc01"
 # OSP-73: BiometricPrompt FragmentActivity ister; biometric'in getirdiği eski 1.6.2 yerine güncel sürüm.
 fragment = "1.9.1"
 # OSP-84 (K7): ortak sürümler bu ilk PR'da kataloğa girer; diğer kartlar bu dosyaya dokunmaz.
-# KSP + Room: kod ve `implementation` bağlantısı OSP-85 (#2, şifreli Room DB) ile gelir.
+# KSP + Room: OSP-85 (#2, şifreli Room DB) ile app modülüne bağlandı.
 ksp = "2.3.14"
 room = "2.8.5"
-# WorkManager: 30 gün temizliği (#2) ve nöbetçi öz-kontrolü (#4) kendi PR'larında bağlar.
+# WorkManager: 30 gün temizliği OSP-85 (#2) ile bağlandı; nöbetçi öz-kontrolü (#4) kendi PR'ında kullanır.
 work = "2.12.0"
 
 [libraries]
@@ -55,7 +55,7 @@ sqlcipher-android = { group = "net.zetetic", name = "sqlcipher-android", version
 androidx-sqlite = { group = "androidx.sqlite", name = "sqlite", version.ref = "androidxSqlite" }
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
 androidx-fragment = { group = "androidx.fragment", name = "fragment", version.ref = "fragment" }
-# OSP-84 (K7): yalnızca katalog girdisi; bu PR'da hiçbir modüle `implementation` olarak eklenmez.
+# OSP-84 (K7) ile kataloğa girdi; OSP-85'ten beri app modülünde `implementation` / `ksp`.
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
@@ -68,6 +68,6 @@ compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-mani
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
-# OSP-84 (K7): kök build'de `apply false`; app modülüne OSP-85 (Room) ile uygulanır.
+# OSP-84 (K7): kök build'de `apply false`; OSP-85'ten beri app modülüne uygulanıyor.
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 androidx-room = { id = "androidx.room", version.ref = "room" }

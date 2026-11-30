@@ -19,8 +19,10 @@ import com.connect.mobile.config.AppConfig
 import com.connect.mobile.data.backend.AuthBackend
 import com.connect.mobile.data.backend.AuthBackendFactory
 import com.connect.mobile.data.backend.KtorSyncBackend
+import com.connect.mobile.data.LocalDataModule
 import com.connect.mobile.data.crypto.AndroidKeystoreMasterKey
 import com.connect.mobile.data.db.DbKeyProvider
+import com.connect.mobile.data.victims.VictimRepository
 import com.connect.mobile.data.device.DeviceIdProvider
 import com.connect.mobile.data.grant.DataStoreGrantAnchorStore
 import com.connect.mobile.data.network.HttpClientFactory
@@ -52,11 +54,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
 import java.time.Clock
 
-/** Manual dependency injection (about ten objects, one module: no DI framework). */
-class AppContainer(context: Context) {
+/**
+ * Manual dependency injection (about ten objects, one module: no DI framework).
+ *
+ * OSP-85: şifreli yerel veri katmanı [localData] ayrı modüldedir (WorkManager onu arka plan iş
+ * parçacığından, bu konteyner kurulmadan kullanabilir); burada yalnızca dışarı açılır.
+ */
+class AppContainer(context: Context, val localData: LocalDataModule) {
     private val appContext = context.applicationContext
 
     val config: AppConfig = AppConfig.fromBuildConfig()
@@ -74,17 +80,11 @@ class AppContainer(context: Context) {
         legacyFile = appContext.dataStoreFile(DataStoreSessionStore.FILE_NAME),
     )
 
-    // OSP-75: SQLCipher parolası; oturum deposundan AYRI dosya (no_backup/connect_db_key.enc).
-    // Logout/403/clearAuth bu nesneye erişmez.
-    val dbKeyProvider: DbKeyProvider by lazy {
-        DbKeyProvider(
-            keyFile = File(appContext.noBackupFilesDir, DbKeyProvider.FILE_NAME),
-            masterKey = AndroidKeystoreMasterKey(AndroidKeystoreMasterKey.DB_ALIAS),
-            // TODO(E8): Room DB dosyasına bağlanacak: `appContext.getDatabasePath(<db adı>).exists()`.
-            // Şu an şifreli DB yok; anahtar dosyası yokken yeni anahtar üretmek güvenli.
-            encryptedDataExists = { false },
-        )
-    }
+    // OSP-75: SQLCipher parolası. OSP-85: LocalDataModule'e taşındı (gerçek DB dosyasına bağlı).
+    val dbKeyProvider: DbKeyProvider get() = localData.dbKeyProvider
+
+    // OSP-85: keşfedilen afetzedeler, yakalamalar ve saha notları (şifreli Room/SQLCipher).
+    val victimRepository: VictimRepository get() = localData.victimRepository
 
     // OSP-75: çevrimiçi + ön plan + oturum varken token yenilenir, değilse durdurulur.
     private val networkMonitor = NetworkMonitor(appContext, log).also { it.start() }
@@ -176,8 +176,6 @@ class AppContainer(context: Context) {
         FakeSosController(scope = appScope, monotonicClock = monotonicClock, wallClock = System::currentTimeMillis)
     }
 
-    // OSP-108: mod kalıcı değil; her açılışta mod seçimi (SOS aktifse Afetzede).
-    fun newAppModeViewModel() = AppModeViewModel(sosState = sosController.state)
 
     // OSP-92 (#7): afetzede SOS ekranlarının ViewModel'i (FakeSosController ile; #4 gelince aynı arayüz).
     fun newSosViewModel() = SosViewModel(
@@ -185,6 +183,18 @@ class AppContainer(context: Context) {
         monotonicClock = monotonicClock,
         wallClock = System::currentTimeMillis,
     )
+    /**
+     * OSP-85: uygulama açılışında (MainActivity) çağrılır; süreç başına bir kez, IO'da: 30 gün temizliği
+     * (arka plan modu, asla silmez) ve yalnızca şifreli DB varsa günlük işin planlanması.
+     * Ayrıntı: [com.connect.mobile.data.victims.retention.LocalDataMaintenance].
+     */
+    fun startLocalDataMaintenance() {
+        localData.maintenance.start(appScope)
+    }
+
+    // OSP-108: mod kalıcı değil; her açılışta mod seçimi (SOS aktifse Afetzede).
+    fun newAppModeViewModel() = AppModeViewModel(sosState = sosController.state)
+
 
     fun newRescuerAuthViewModel() = RescuerAuthViewModel(
         login = LoginUseCase(

@@ -95,6 +95,11 @@ class FakeMasterKey(var present: Boolean = false) : MasterKey {
         deleted++
         lose()
     }
+
+    /** OSP-85: null ise gerçek durum ([present]); testte "anahtar var ama kullanılamıyor" kurmak için ezilir. */
+    var hasKeyOverride: Boolean? = null
+
+    override fun hasKey(): Boolean = hasKeyOverride ?: present
 }
 
 /** Bir bayt dizisinin içinde [needle] (UTF-8) düz metin olarak geçiyor mu. */
