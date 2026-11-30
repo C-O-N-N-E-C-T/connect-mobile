@@ -404,6 +404,10 @@ Her nokta kendi commit'idir; komutlar `connect-mobile/` kökünde.
    31+'da NOT_APPLICABLE ("Android 12 ve sonrasında gerekmez").
 4. **`victim_home_placeholder`:** OSP-86 dokunmaz; kullanıcı Cansu'ya bildirecek (açık soru değil,
    koordinasyon maddesi; §4).
+5. **Sessize alınmış SOS kanalı (inceleme D1, 2026-11-30):** uygulama bildirimleri açık olsa bile `sos_alerts`
+   kanalı varsa ve önemi `IMPORTANCE_NONE` ise `NOTIFICATIONS` MISSING sayılır ve `USER_START`'ı engeller
+   (`SERVICE_START` değişmez). Kanal henüz yoksa sessize alınmış sayılmaz; okunamazsa UNKNOWN (engellemez).
+   Eylem: kanal ayarları → uygulama bildirim ayarları → uygulama bilgisi. Uygulama: `docs/osp-86-report.md` §5.
 
 ## Değişiklik günlüğü
 - 78fef8a → 97256bb (OSP-92 + OSP-85 sonrası): navigasyon `VictimSosRoute`'u saran `VictimRoute`'a taşındı (SOS
