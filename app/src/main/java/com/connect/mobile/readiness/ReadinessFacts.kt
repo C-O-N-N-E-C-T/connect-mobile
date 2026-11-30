@@ -10,6 +10,8 @@ package com.connect.mobile.readiness
  * @param sdkInt `Build.VERSION.SDK_INT`; evaluator `Build`'e dokunmaz.
  * @param grantedPermissions [ReadinessPermissions.PROBED] içinden verilmiş olanlar.
  * @param notificationsEnabled `areNotificationsEnabled()`; 33+'da POST_NOTIFICATIONS iznini de yansıtır.
+ * @param sosAlertChannelBlocked OSP-86 (D1): SOS uyarı kanalı var ve önemi IMPORTANCE_NONE (kullanıcı
+ *   yalnızca bu kanalı kapatmış). Kanal henüz oluşturulmadıysa false.
  * @param notificationListenerEnabled bu paketin bildirim dinleyici erişimi var mı.
  * @param canUseFullScreenIntent 34+'da `canUseFullScreenIntent()`; 34 öncesinde kullanılmaz.
  * @param ignoringBatteryOptimizations `isIgnoringBatteryOptimizations(packageName)`.
@@ -19,7 +21,8 @@ data class ReadinessFacts(
     val sdkInt: Int,
     val grantedPermissions: Set<String>,
     val bluetooth: BluetoothFact,
-    val notificationsEnabled: Boolean,
+    val notificationsEnabled: Boolean?,
+    val sosAlertChannelBlocked: Boolean?,
     val notificationListenerEnabled: Boolean?,
     val canUseFullScreenIntent: Boolean?,
     val ignoringBatteryOptimizations: Boolean?,

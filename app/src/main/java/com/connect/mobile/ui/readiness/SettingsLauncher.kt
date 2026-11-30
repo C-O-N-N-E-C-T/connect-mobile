@@ -14,6 +14,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import com.connect.mobile.readiness.ReadinessPermissions
 import com.connect.mobile.readiness.SettingsTarget
 import com.connect.mobile.sos.trigger.EarthquakeNotificationListener
 
@@ -67,6 +68,16 @@ private fun settingsChain(context: Context, target: SettingsTarget): List<Settin
         )
         SettingsTarget.BLUETOOTH_SETTINGS -> listOf(SettingsStep { Intent(Settings.ACTION_BLUETOOTH_SETTINGS) })
         SettingsTarget.APP_NOTIFICATION_SETTINGS -> listOf(appNotifications, appDetails)
+        // OSP-86 (D1): SOS uyarı kanalının sayfası → uygulama bildirim ayarları → uygulama ayrıntıları.
+        SettingsTarget.SOS_ALERT_CHANNEL_SETTINGS -> listOf(
+            SettingsStep {
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, ReadinessPermissions.SOS_ALERT_CHANNEL_ID)
+            },
+            appNotifications,
+            appDetails,
+        )
         SettingsTarget.NOTIFICATION_LISTENER_DETAIL -> buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 add(

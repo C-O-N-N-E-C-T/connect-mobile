@@ -1,6 +1,7 @@
 package com.connect.mobile.readiness
 
 import androidx.core.content.UnusedAppRestrictionsConstants
+import com.connect.mobile.ui.sos.SosAlertNotifier
 import com.connect.mobile.readiness.ReadinessPermissions.ACCESS_FINE_LOCATION
 import com.connect.mobile.readiness.ReadinessPermissions.BLUETOOTH_ADVERTISE
 import com.connect.mobile.readiness.ReadinessPermissions.BLUETOOTH_CONNECT
@@ -154,6 +155,60 @@ class ReadinessEvaluatorTest {
         assertEquals(ItemDetail.ADVERTISER_READY, adv.detail)
     }
 
+    @Test fun unreadableAdvertiserSaysSoInsteadOfAskingToTurnOnBluetooth() {
+        val cases = listOf(
+            ready().copy(bluetooth = ReadinessTestFacts.HEALTHY_BLUETOOTH.copy(advertiserPresent = null)),
+            ready().copy(bluetooth = ReadinessTestFacts.HEALTHY_BLUETOOTH.copy(hasLeFeature = null)),
+            ready().radio(RadioState.UNKNOWN),
+        )
+        for (facts in cases) {
+            val adv = item(facts, ReadinessItemId.BLE_ADVERTISER)
+            assertEquals(ReadinessStatus.UNKNOWN, adv.status)
+            assertEquals(ItemDetail.ADVERTISER_UNREADABLE, adv.detail)
+            assertTrue(adv.blocks.isEmpty())
+        }
+    }
+
+    /**
+     * "Nöbet için gerekli" etiketi ([ReadinessItem.required]) gerçek engelleme kuralıyla aynı olmalı:
+     * engelleyen her madde gereklidir ve her gerekli madde bir durumda engeller.
+     */
+    @Test fun requiredLabelMatchesTheBlockingRule() {
+        val bluetoothVariants = RadioState.entries.map { ready().radio(it).bluetooth } + listOf(
+            ReadinessTestFacts.HEALTHY_BLUETOOTH.copy(hasLeFeature = false),
+            ReadinessTestFacts.HEALTHY_BLUETOOTH.copy(advertiserPresent = false),
+            ReadinessTestFacts.HEALTHY_BLUETOOTH.copy(multipleAdvertisementSupported = false),
+        )
+        val everBlocking = mutableSetOf<ReadinessItemId>()
+        for (sdk in listOf(26, 30, 31, 33, 34, 37)) {
+            for (granted in listOf(ReadinessPermissions.PROBED.toSet(), emptySet())) {
+                for (bt in bluetoothVariants) {
+                    for (notifications in listOf(true, false, null)) {
+                        for (channel in listOf(true, false, null)) {
+                            val facts = ready(sdk).copy(
+                                grantedPermissions = granted,
+                                bluetooth = bt,
+                                notificationsEnabled = notifications,
+                                sosAlertChannelBlocked = channel,
+                                notificationListenerEnabled = false,
+                                canUseFullScreenIntent = false,
+                                ignoringBatteryOptimizations = false,
+                                hibernation = HibernationFact.API_31,
+                            )
+                            for (it in eval(facts).items) {
+                                if (it.blocks.isNotEmpty()) {
+                                    assertTrue("${it.id} engelliyor ama gerekli değil", it.required)
+                                    everBlocking += it.id
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(ReadinessEvaluator.REQUIRED, everBlocking)
+    }
+
     // 6
     @Test fun locationIsNotApplicableFromApi31() {
         for (sdk in listOf(31, 34, 37)) {
@@ -210,6 +265,42 @@ class ReadinessEvaluatorTest {
     @Test fun notificationsDisabledWithPermissionOpenAppNotificationSettings() {
         val facts = ready(34).copy(notificationsEnabled = false)
         assertEquals(settings(SettingsTarget.APP_NOTIFICATION_SETTINGS), item(facts, ReadinessItemId.NOTIFICATIONS).action)
+    }
+
+    @Test fun unreadableNotificationsAreUnknownAndDoNotBlock() {
+        val n = item(ready(34).copy(notificationsEnabled = null), ReadinessItemId.NOTIFICATIONS)
+        assertEquals(ReadinessStatus.UNKNOWN, n.status)
+        assertTrue(n.blocks.isEmpty())
+        assertTrue(n.required)
+        assertEquals(settings(SettingsTarget.APP_NOTIFICATION_SETTINGS), n.action)
+    }
+
+    // D1
+    @Test fun mutedSosChannelIsMissingAndBlocksUserStart() {
+        val n = item(ready(34).copy(sosAlertChannelBlocked = true), ReadinessItemId.NOTIFICATIONS)
+        assertEquals(ReadinessStatus.MISSING, n.status)
+        assertEquals(ItemDetail.SOS_CHANNEL_OFF, n.detail)
+        assertEquals(userOnly, n.blocks)
+        assertEquals(settings(SettingsTarget.SOS_ALERT_CHANNEL_SETTINGS), n.action)
+    }
+
+    @Test fun appLevelNotificationsOffWinsOverMutedChannel() {
+        val facts = ready(34).without(POST_NOTIFICATIONS).copy(notificationsEnabled = false, sosAlertChannelBlocked = true)
+        val n = item(facts, ReadinessItemId.NOTIFICATIONS)
+        assertEquals(ItemDetail.DEFAULT, n.detail)
+        assertEquals(ReadinessAction.RequestPermissions(listOf(POST_NOTIFICATIONS)), n.action)
+    }
+
+    @Test fun missingOrUnreadableSosChannelIsNotMuted() {
+        for (blocked in listOf(false, null)) {
+            val n = item(ready(34).copy(sosAlertChannelBlocked = blocked), ReadinessItemId.NOTIFICATIONS)
+            assertEquals(ReadinessStatus.READY, n.status)
+            assertTrue(n.blocks.isEmpty())
+        }
+    }
+
+    @Test fun sosChannelIdMatchesTheNotifier() {
+        assertEquals(SosAlertNotifier.CHANNEL_ID, ReadinessPermissions.SOS_ALERT_CHANNEL_ID)
     }
 
     // 8

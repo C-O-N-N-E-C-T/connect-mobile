@@ -88,6 +88,19 @@ class StandbyGateTest {
         assertEquals(GateResult.Allowed, service(facts))
     }
 
+    // D1
+    @Test fun mutedSosChannelBlocksOnlyUserStart() {
+        val facts = ready(34).copy(sosAlertChannelBlocked = true)
+        assertEquals(blocked(ReadinessItemId.NOTIFICATIONS), user(facts))
+        assertEquals(GateResult.Allowed, service(facts))
+    }
+
+    @Test fun unreadableNotificationsDoNotBlock() {
+        val facts = ready(34).copy(notificationsEnabled = null, sosAlertChannelBlocked = null)
+        assertEquals(GateResult.Allowed, user(facts))
+        assertEquals(GateResult.Allowed, service(facts))
+    }
+
     // 7
     @Test fun severalMissingItemsAreAllReported() {
         val facts = ready(34)

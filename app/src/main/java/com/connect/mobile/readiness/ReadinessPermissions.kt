@@ -28,4 +28,10 @@ object ReadinessPermissions {
 
     /** Android 14: tam ekran intent kullanıcı iznine bağlı (`ui/sos` ile aynı eşik, saf paket için tekrarlandı). */
     const val FULL_SCREEN_INTENT_RUNTIME_SDK = 34
+
+    /**
+     * OSP-86 (D1): "İyi misiniz?" uyarısının bildirim kanalı. `ui/sos/SosAlertNotifier.CHANNEL_ID` ile aynı
+     * olmalı (saf paket `ui/sos`'u import etmez; eşitlik testte denetlenir).
+     */
+    const val SOS_ALERT_CHANNEL_ID = "sos_alerts"
 }

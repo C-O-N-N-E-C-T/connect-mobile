@@ -44,6 +44,12 @@ enum class ItemDetail {
 
     /** Ölçmek için radyonun açık olması gerekir. */
     RADIO_OFF,
+
+    /** Radyo açık (ya da durumu okunamadı) ama yayın desteği bu telefonda okunamadı. */
+    ADVERTISER_UNREADABLE,
+
+    /** OSP-86 (D1): uygulama bildirimleri açık ama SOS uyarı kanalı kapatılmış (engeller). */
+    SOS_CHANNEL_OFF,
 }
 
 /** Nöbet kapısının amacı (§3.3). */
@@ -64,6 +70,9 @@ enum class SettingsTarget {
     BLUETOOTH_ENABLE_REQUEST,
     BLUETOOTH_SETTINGS,
     APP_NOTIFICATION_SETTINGS,
+
+    /** OSP-86 (D1): SOS uyarı kanalının kendi ayar sayfası. */
+    SOS_ALERT_CHANNEL_SETTINGS,
     NOTIFICATION_LISTENER_DETAIL,
     NOTIFICATION_LISTENER_SETTINGS,
     MANAGE_FULL_SCREEN_INTENT,

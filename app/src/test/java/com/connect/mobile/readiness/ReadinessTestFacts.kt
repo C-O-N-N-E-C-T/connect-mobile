@@ -17,6 +17,7 @@ object ReadinessTestFacts {
         grantedPermissions = ReadinessPermissions.PROBED.toSet(),
         bluetooth = HEALTHY_BLUETOOTH,
         notificationsEnabled = true,
+        sosAlertChannelBlocked = false,
         notificationListenerEnabled = true,
         canUseFullScreenIntent = true,
         ignoringBatteryOptimizations = true,

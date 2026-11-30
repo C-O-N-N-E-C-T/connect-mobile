@@ -89,6 +89,8 @@ fun ReadinessScreen(
     var actionFailed by remember { mutableStateOf(false) }
 
     LifecycleResumeEffect(viewModel, context) {
+        // Kullanıcı maddeyi başka yoldan düzeltmiş olabilir; eski "ayarlar açılamadı" bandı kalmasın.
+        actionFailed = false
         viewModel.refresh()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) = viewModel.refresh()
@@ -373,6 +375,8 @@ private fun ReadinessItem.descriptionRes(): Int = when (detail) {
     ItemDetail.ADVERTISER_UNSUPPORTED -> R.string.readiness_advertiser_unsupported
     ItemDetail.ADVERTISER_UNCERTAIN -> R.string.readiness_advertiser_uncertain
     ItemDetail.RADIO_OFF -> R.string.readiness_advertiser_radio_off
+    ItemDetail.ADVERTISER_UNREADABLE -> R.string.readiness_advertiser_unreadable
+    ItemDetail.SOS_CHANNEL_OFF -> R.string.readiness_notifications_sos_channel_off
     ItemDetail.DEFAULT -> when (id) {
         ReadinessItemId.BLUETOOTH_PERMISSIONS -> R.string.readiness_bt_permissions_desc
         ReadinessItemId.BLUETOOTH_RADIO -> R.string.readiness_bt_radio_desc

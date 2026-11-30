@@ -25,7 +25,8 @@ import kotlin.coroutines.resume
  * tutar (Activity sızıntısı yok); `snapshot()` her çağrıda taze okur.
  *
  * Her Android çağrısı ayrı `try/catch` içindedir ve hiçbir okuma uygulamayı çökertmez: izin okuması hata
- * verirse izin verilmemiş (MISSING), donanım/ayar okuması hata verirse `null` (UNKNOWN) sayılır. Geniş
+ * verirse izin verilmemiş (MISSING), donanım/ayar okuması (bildirimler dahil) hata verirse `null` (UNKNOWN,
+ * hiçbir şeyi engellemez) sayılır. Geniş
  * yakalama bilinçlidir: üretici ROM'ları belgelenmemiş istisnalar atabilir.
  */
 class AndroidReadinessProbe(context: Context) : ReadinessProbe {
@@ -38,7 +39,8 @@ class AndroidReadinessProbe(context: Context) : ReadinessProbe {
             sdkInt = sdkInt,
             grantedPermissions = grantedPermissions(),
             bluetooth = bluetooth(),
-            notificationsEnabled = read(false) { NotificationManagerCompat.from(appContext).areNotificationsEnabled() },
+            notificationsEnabled = readOrNull { NotificationManagerCompat.from(appContext).areNotificationsEnabled() },
+            sosAlertChannelBlocked = readOrNull { sosAlertChannelBlocked() },
             notificationListenerEnabled = readOrNull {
                 packageName in NotificationManagerCompat.getEnabledListenerPackages(appContext)
             },
@@ -92,6 +94,18 @@ class AndroidReadinessProbe(context: Context) : ReadinessProbe {
         }
     }
 
+    /**
+     * OSP-86 (D1): kullanıcı yalnızca SOS uyarı kanalını kapattıysa (IMPORTANCE_NONE) uygulama bildirimleri
+     * açık görünür ama "İyi misiniz?" uyarısı hiç gösterilmez. Kanal henüz yoksa (ilk uyarıda oluşturulur)
+     * kapalı sayılmaz.
+     */
+    private fun sosAlertChannelBlocked(): Boolean {
+        val channel = appContext.getSystemService(NotificationManager::class.java)
+            ?.getNotificationChannel(ReadinessPermissions.SOS_ALERT_CHANNEL_ID)
+            ?: return false
+        return channel.importance == NotificationManager.IMPORTANCE_NONE
+    }
+
     private fun fullScreenIntent(): Boolean? {
         // 34 öncesinde kurulumda verilir (evaluator bu değeri okumaz).
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
@@ -111,25 +125,36 @@ class AndroidReadinessProbe(context: Context) : ReadinessProbe {
             return BluetoothFact(hasLeFeature = hasLe, radio = RadioState.UNKNOWN)
         } ?: return BluetoothFact(hasLeFeature = hasLe, radio = RadioState.NO_ADAPTER)
 
-        val radio = try {
-            when (adapter.state) {
-                BluetoothAdapter.STATE_ON -> RadioState.ON
-                BluetoothAdapter.STATE_OFF -> RadioState.OFF
-                BluetoothAdapter.STATE_TURNING_ON -> RadioState.TURNING_ON
-                BluetoothAdapter.STATE_TURNING_OFF -> RadioState.TURNING_OFF
-                else -> RadioState.UNKNOWN
-            }
-        } catch (e: Exception) {
-            RadioState.UNKNOWN
-        }
+        val radio = radioState(adapter)
         if (radio != RadioState.ON) return BluetoothFact(hasLeFeature = hasLe, radio = radio)
+        val advertiserPresent = readOrNull { adapter.bluetoothLeAdvertiser != null }
+        val multipleAdvertisement = readOrNull { adapter.isMultipleAdvertisementSupported }
+        if (advertiserPresent == false || multipleAdvertisement == false) {
+            // Radyo iki okuma arasında kapandıysa yayıncı null / çoklu yayın false döner; bu donanım
+            // eksikliği değildir. Durum yeniden okunur ve artık açık değilse UNKNOWN'a düşülür (yanlış
+            // engelleyici UNSUPPORTED yok).
+            val now = radioState(adapter)
+            if (now != RadioState.ON) return BluetoothFact(hasLeFeature = hasLe, radio = now)
+        }
         return BluetoothFact(
             hasLeFeature = hasLe,
             radio = radio,
-            advertiserPresent = readOrNull { adapter.bluetoothLeAdvertiser != null },
-            multipleAdvertisementSupported = readOrNull { adapter.isMultipleAdvertisementSupported },
+            advertiserPresent = advertiserPresent,
+            multipleAdvertisementSupported = multipleAdvertisement,
             extendedAdvertisingSupported = readOrNull { adapter.isLeExtendedAdvertisingSupported },
         )
+    }
+
+    private fun radioState(adapter: BluetoothAdapter): RadioState = try {
+        when (adapter.state) {
+            BluetoothAdapter.STATE_ON -> RadioState.ON
+            BluetoothAdapter.STATE_OFF -> RadioState.OFF
+            BluetoothAdapter.STATE_TURNING_ON -> RadioState.TURNING_ON
+            BluetoothAdapter.STATE_TURNING_OFF -> RadioState.TURNING_OFF
+            else -> RadioState.UNKNOWN
+        }
+    } catch (e: Exception) {
+        RadioState.UNKNOWN
     }
 
     private inline fun read(fallback: Boolean, block: () -> Boolean): Boolean = try {

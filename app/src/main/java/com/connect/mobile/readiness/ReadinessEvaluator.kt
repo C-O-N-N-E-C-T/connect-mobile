@@ -16,6 +16,10 @@ import com.connect.mobile.readiness.ReadinessPermissions.SDK_TIRAMISU
  * `USER_START` engelleyicileri (Karar 1–2): BT izinleri eksik, BT radyosu kapalı, bildirimler kapalı,
  * yayın donanımı UNSUPPORTED. `SERVICE_START` engelleyicisi: yalnızca BT izinleri. Konum hiçbir zaman
  * engellemez (Karar 3). UNKNOWN / NOT_APPLICABLE / DEFERRED maddelerin `blocks` kümesi her zaman boştur.
+ *
+ * D1 (2026-11-30): SOS uyarı kanalı kapatılmışsa bildirimler MISSING sayılır ve `USER_START`'ı engeller.
+ * Okunamayan değer (`null`) her zaman UNKNOWN olur ve hiçbir şeyi engellemez (izin okumaları hariç:
+ * probe onları verilmemiş sayar).
  */
 object ReadinessEvaluator {
 
@@ -109,7 +113,22 @@ object ReadinessEvaluator {
 
     private fun notifications(facts: ReadinessFacts, permanentlyDenied: Set<String>): ReadinessItem {
         val id = ReadinessItemId.NOTIFICATIONS
-        if (facts.notificationsEnabled) return part(id, ReadinessStatus.READY)
+        when (facts.notificationsEnabled) {
+            null -> return part(id, ReadinessStatus.UNKNOWN, action = settings(SettingsTarget.APP_NOTIFICATION_SETTINGS))
+            true -> return if (facts.sosAlertChannelBlocked == true) {
+                // D1: "İyi misiniz?" uyarısı kapalı kanala düşer ve görünmez; geri sayım sessizce SOS'a döner.
+                part(
+                    id,
+                    ReadinessStatus.MISSING,
+                    ItemDetail.SOS_CHANNEL_OFF,
+                    blocks = USER_ONLY,
+                    action = settings(SettingsTarget.SOS_ALERT_CHANNEL_SETTINGS),
+                )
+            } else {
+                part(id, ReadinessStatus.READY)
+            }
+            false -> Unit
+        }
         val canAsk = facts.sdkInt >= SDK_TIRAMISU &&
             POST_NOTIFICATIONS !in facts.grantedPermissions &&
             POST_NOTIFICATIONS !in permanentlyDenied
@@ -173,11 +192,17 @@ object ReadinessEvaluator {
         val id = ReadinessItemId.BLE_ADVERTISER
         val bt = facts.bluetooth
         val unsupported = part(id, ReadinessStatus.WARNING, ItemDetail.ADVERTISER_UNSUPPORTED, blocks = USER_ONLY)
-        val unknown = part(id, ReadinessStatus.UNKNOWN, ItemDetail.RADIO_OFF)
+        val unreadable = part(id, ReadinessStatus.UNKNOWN, ItemDetail.ADVERTISER_UNREADABLE)
         if (bt.hasLeFeature == false || bt.radio == RadioState.NO_ADAPTER) return unsupported
-        if (bt.hasLeFeature == null || bt.radio != RadioState.ON) return unknown
+        when (bt.radio) {
+            RadioState.OFF, RadioState.TURNING_ON, RadioState.TURNING_OFF ->
+                return part(id, ReadinessStatus.UNKNOWN, ItemDetail.RADIO_OFF)
+            RadioState.UNKNOWN -> return unreadable
+            RadioState.ON, RadioState.NO_ADAPTER -> Unit
+        }
+        if (bt.hasLeFeature == null) return unreadable
         return when {
-            bt.advertiserPresent == null -> unknown
+            bt.advertiserPresent == null -> unreadable
             !bt.advertiserPresent -> unsupported
             bt.multipleAdvertisementSupported == true ->
                 part(id, ReadinessStatus.READY, ItemDetail.ADVERTISER_READY)
