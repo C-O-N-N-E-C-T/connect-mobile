@@ -36,6 +36,13 @@ fun VictimSosRoute(
             delay(CLOCK_TICK_MS)
         }
     }
+    // Aktif SOS süresi için duvar saati; her tikte yenilenir ki ekran ilerlesin.
+    val wallNow by produceState(viewModel.wallNow(), viewModel) {
+        while (true) {
+            value = viewModel.wallNow()
+            delay(CLOCK_TICK_MS)
+        }
+    }
 
     // Anahtar ekran türüdür: geri sayım sırasında her tikte animasyon tetiklenmez, yalnızca ekran değişince.
     AnimatedContent(
@@ -55,7 +62,7 @@ fun VictimSosRoute(
             }
             is SosState.SosActive -> ModalSheet {
                 ActiveSosScreen(
-                    elapsedMs = elapsedSinceMs(s.startedAtEpochMs, viewModel.wallNow()),
+                    elapsedMs = elapsedSinceMs(s.startedAtEpochMs, wallNow),
                     advertisingError = s.advertisingError,
                     onStop = viewModel::stopSos,
                 )

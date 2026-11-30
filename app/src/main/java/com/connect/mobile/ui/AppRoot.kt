@@ -1,15 +1,11 @@
 package com.connect.mobile.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.connect.mobile.mode.AppMode
@@ -42,11 +38,6 @@ fun AppRoot(
         label = "root",
     ) { s ->
         when (s) {
-            RootUiState.Loading -> Scaffold { padding ->
-                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            }
             RootUiState.ChooseMode -> Scaffold { padding ->
                 ModeSelectionScreen(
                     onSelect = modeViewModel::selectMode,
@@ -61,9 +52,8 @@ fun AppRoot(
     }
 }
 
-/** Kök ekranın derinliği: yükleme < mod seçimi < mod içi ekranlar. */
+/** Kök ekranın derinliği: mod seçimi < mod içi ekranlar. */
 private fun rootRank(state: RootUiState): Int = when (state) {
-    RootUiState.Loading -> 0
     RootUiState.ChooseMode -> 1
     is RootUiState.InMode -> 2
 }

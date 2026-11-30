@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -73,6 +74,11 @@ fun HoldToSosButton(
             .semantics {
                 role = Role.Button
                 contentDescription = description
+                // TalkBack: çift dokunup basılı tutma bu eylemi tetikler (görme engelli kullanıcılar için).
+                onLongClick(label = description) {
+                    onPressStart()
+                    true
+                }
             }
             .pointerInput(Unit) {
                 detectTapGestures(

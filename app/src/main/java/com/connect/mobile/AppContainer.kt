@@ -34,8 +34,6 @@ import com.connect.mobile.data.supabase.LazyAuthGateway
 import com.connect.mobile.data.supabase.NotConfiguredAuthGateway
 import com.connect.mobile.data.supabase.SupabaseAuthGateway
 import com.connect.mobile.data.supabase.SupabaseKtAuthGateway
-import com.connect.mobile.mode.AppModeStore
-import com.connect.mobile.mode.DataStoreAppModeStore
 import com.connect.mobile.sos.FakeSosController
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sync.EmptyOutboxStore
@@ -173,18 +171,13 @@ class AppContainer(context: Context) {
         }
     }
 
-    // OSP-84: kalıcı mod seçimi; düz DataStore (files/datastore/connect_app_mode.preferences_pb).
-    // Keystore'a bağlı değildir: anahtar bozulsa bile Afetzede modu açılabilmeli.
-    val appModeStore: AppModeStore by lazy {
-        DataStoreAppModeStore.create(produceFile = { appContext.dataStoreFile(DataStoreAppModeStore.FILE_NAME) })
-    }
-
     // OSP-84: ortak SOS durum makinesi. TODO(#4): gerçek nöbetçi servis bağlanınca FakeSosController kalkar.
     val sosController: SosController by lazy {
         FakeSosController(scope = appScope, monotonicClock = monotonicClock, wallClock = System::currentTimeMillis)
     }
 
-    fun newAppModeViewModel() = AppModeViewModel(store = appModeStore, sosState = sosController.state, log = log)
+    // OSP-108: mod kalıcı değil; her açılışta mod seçimi (SOS aktifse Afetzede).
+    fun newAppModeViewModel() = AppModeViewModel(sosState = sosController.state)
 
     // OSP-92 (#7): afetzede SOS ekranlarının ViewModel'i (FakeSosController ile; #4 gelince aynı arayüz).
     fun newSosViewModel() = SosViewModel(
