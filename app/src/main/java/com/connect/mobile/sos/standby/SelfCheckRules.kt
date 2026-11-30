@@ -33,3 +33,25 @@ enum class SelfCheckReason {
     ADVERTISER_UNSUPPORTED,
     BATTERY_EXEMPTION_REVOKED,
 }
+
+/** OSP-87 (#4, D13): öz denetim kuralları (saf). */
+object SelfCheckRules {
+    /** `USER_START` engelleyicisi → uyarı nedeni (BT radyosu kapalı dahil). */
+    fun reasonsFor(blockers: Set<ReadinessItemId>): Set<SelfCheckReason> =
+        blockers.mapNotNullTo(linkedSetOf()) { id ->
+            when (id) {
+                ReadinessItemId.BLUETOOTH_PERMISSIONS -> SelfCheckReason.BT_PERMISSION
+                ReadinessItemId.BLUETOOTH_RADIO -> SelfCheckReason.BT_RADIO_OFF
+                ReadinessItemId.NOTIFICATIONS -> SelfCheckReason.NOTIFICATIONS
+                ReadinessItemId.BLE_ADVERTISER -> SelfCheckReason.ADVERTISER_UNSUPPORTED
+                else -> null
+            }
+        }
+
+    /** D8: servis başlatma hatasının uyarı nedenleri (nöbet durdu + varsa eksik izin). */
+    fun reasonsFor(result: HostStart): Set<SelfCheckReason> = when (result) {
+        HostStart.Started -> emptySet()
+        is HostStart.Blocked -> setOf(SelfCheckReason.SERVICE_STOPPED) + reasonsFor(result.missing)
+        is HostStart.NotAllowed -> setOf(SelfCheckReason.SERVICE_STOPPED)
+    }
+}

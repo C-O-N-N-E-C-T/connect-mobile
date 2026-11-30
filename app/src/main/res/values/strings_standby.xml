@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-87 (#4): nöbetçi ön plan servisi ve öz denetim bildirimleri (İngilizce varsayılan). Her metin hem burada hem values-tr/strings_standby.xml içinde olmalı (StandbyStringsParityTest). -->
+<resources>
+    <string name="standby_service_channel_name">Standby service</string>
+    <string name="standby_service_channel_description">Shows that CONNECT standby is running.</string>
+    <string name="standby_health_channel_name">Standby problems</string>
+    <string name="standby_health_channel_description">Warns when standby stops or a required setting is turned off.</string>
+    <string name="standby_fgs_title_standby">CONNECT standby is on</string>
+    <string name="standby_fgs_text_standby">Waiting to detect an earthquake. Tap to open.</string>
+    <string name="standby_fgs_title_countdown">SOS countdown running</string>
+    <string name="standby_fgs_text_countdown">Open CONNECT and tell whether you are OK.</string>
+    <string name="standby_fgs_title_active">SOS active</string>
+    <string name="standby_fgs_text_active">Your SOS signal is on. Tap to open.</string>
+    <string name="standby_health_title">CONNECT standby needs attention</string>
+    <string name="standby_health_open_app">Open CONNECT to fix it.</string>
+    <string name="standby_health_reason_service_stopped">Standby stopped.</string>
+    <string name="standby_health_reason_bt_permission">Bluetooth permission was removed.</string>
+    <string name="standby_health_reason_bt_radio_off">Bluetooth is off.</string>
+    <string name="standby_health_reason_notifications">Notifications are off.</string>
+    <string name="standby_health_reason_advertiser_unsupported">This phone cannot send the SOS signal.</string>
+    <string name="standby_health_reason_battery">Battery optimization was turned back on.</string>
+</resources>
