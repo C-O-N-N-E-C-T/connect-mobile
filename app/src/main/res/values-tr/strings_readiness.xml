@@ -1,4 +1,75 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OSP-84 (#1): boş iskelet. Sahibi: kart #3 (Hazırlık kontrol listesi (izinler, Bluetooth, pil)). Her metin hem burada hem values/strings_readiness.xml içinde olmalı. -->
+<!-- OSP-84 (#1) iskeleti, OSP-86 (#3) doldurdu: Afetzede hazırlık kontrol listesi. Her metin hem burada hem values/strings_readiness.xml içinde olmalı (ReadinessStringsParityTest). -->
 <resources>
+    <string name="readiness_title">Hazırlık kontrol listesi</string>
+    <string name="readiness_intro">Bunları depremden önce kontrol edin. \"Gerekli\" işaretli maddeler hazır olmadan nöbet başlatılamaz.</string>
+    <string name="readiness_blocked_banner">Nöbet başlatılamadı. \"Gerekli\" işaretli maddeleri tamamlayın.</string>
+
+    <!-- Durum rozetleri; durum her zaman metinle de yazılır (yalnızca renge dayanılmaz). -->
+    <string name="readiness_status_ready">Hazır</string>
+    <string name="readiness_status_missing">Eksik</string>
+    <string name="readiness_status_warning">Uyarı</string>
+    <string name="readiness_status_not_applicable">Gerekmiyor</string>
+    <string name="readiness_status_unknown">Bilinmiyor</string>
+    <string name="readiness_status_deferred">Sonra</string>
+    <string name="readiness_required">Nöbet için gerekli</string>
+    <string name="readiness_recommended">Önerilir</string>
+    <!-- TalkBack: satır başlığı, durum ve açıklama tek cümle. -->
+    <string name="readiness_row_a11y">%1$s: %2$s. %3$s</string>
+
+    <string name="readiness_bt_permissions_title">Yakındaki cihazlar (Bluetooth) izni</string>
+    <string name="readiness_bt_permissions_desc">SOS\'unuzu Bluetooth ile göndermek için gerekli.</string>
+    <string name="readiness_bt_permissions_install">Bu Android sürümünde kurulumda verildi.</string>
+    <string name="readiness_bt_radio_title">Bluetooth açık</string>
+    <string name="readiness_bt_radio_desc">SOS sinyalinin gönderilmesi için Bluetooth açık olmalı.</string>
+    <string name="readiness_bt_radio_no_adapter">Bu cihazda Bluetooth yok.</string>
+    <string name="readiness_location_title">Konum izni</string>
+    <string name="readiness_location_desc_legacy">Android 11 ve öncesinde istenir; bu sürümlerde Bluetooth taraması için kullanılır. SOS göndermek için gerekmez.</string>
+    <string name="readiness_location_desc_na">Android 12 ve sonrasında gerekmez.</string>
+    <string name="readiness_notifications_title">Bildirimler</string>
+    <string name="readiness_notifications_desc">Nöbet bildirimini ve \"İyiyim\" ya da \"Yardım Lazım\" uyarısını gösterir.</string>
+    <string name="readiness_listener_title">Deprem uyarısı erişimi</string>
+    <string name="readiness_listener_desc">İsteğe bağlı. Resmi deprem uyarısı gelince geri sayımı başlatır. Sarsıntı ve manuel SOS bu erişim olmadan da çalışır.</string>
+    <string name="readiness_listener_restricted">Anahtar soluk görünüyorsa Uygulama bilgisi\'ni açın, ⋮ menüsünden kısıtlı ayarlara izin verin. Menü adları sürüme göre değişir.</string>
+    <string name="readiness_fsi_title">Tam ekran uyarılar</string>
+    <string name="readiness_fsi_desc">Uyarıyı kilit ekranının üstünde gösterir. Yoksa yüksek öncelikli bildirim gösterilir.</string>
+    <string name="readiness_battery_title">Pil optimizasyonu kapalı</string>
+    <string name="readiness_battery_desc">Nöbetin saatlerce durdurulmadan çalışmasını sağlar.</string>
+    <string name="readiness_advertiser_title">Bluetooth LE yayın desteği</string>
+    <string name="readiness_advertiser_ready">Bu telefon SOS sinyali yayınlayabilir.</string>
+    <string name="readiness_advertiser_unsupported">Bu telefon Bluetooth LE sinyali yayınlayamıyor. Nöbet bu telefondan SOS gönderemez.</string>
+    <string name="readiness_advertiser_uncertain">Telefon sınırlı yayın desteği bildiriyor. SOS yayını çalışmayabilir.</string>
+    <string name="readiness_advertiser_radio_off">Kontrol için Bluetooth\'u açın.</string>
+    <string name="readiness_hibernation_title">Kullanılmıyorsa duraklat: kapalı</string>
+    <string name="readiness_hibernation_desc">Android\'in CONNECT\'i aylarca kullanılmadığında duraklatmasını veya izinlerini kaldırmasını önler.</string>
+    <string name="readiness_microphone_title">Mikrofon</string>
+    <string name="readiness_microphone_desc">Etkinlik Algılama (E7) ile gelecek. Şimdi istenmez.</string>
+
+    <string name="readiness_action_allow">İzin ver</string>
+    <string name="readiness_action_open_settings">Ayarları aç</string>
+    <string name="readiness_action_turn_on">Aç</string>
+    <string name="readiness_action_app_settings">Uygulama ayarlarını aç</string>
+    <string name="readiness_action_failed">Bu cihazda ayarlar açılamadı.</string>
+
+    <!-- Üretici ipuçları: kesin menü yolu iddia edilmez. -->
+    <string name="readiness_tips_title">Üretici pil ipuçları</string>
+    <string name="readiness_tip_samsung">Samsung (One UI): Pil ayarlarında CONNECT\'i \"Hiç uyumayan uygulamalar\"a ekleyin ve uygulamanın pil kullanımını \"Kısıtlamasız\" yapın. Menü adları sürüme göre değişir.</string>
+    <string name="readiness_tip_xiaomi">Xiaomi / Redmi / POCO (MIUI, HyperOS): Uygulama bilgisi\'nde \"Otomatik başlat\"ı açın ve pil tasarrufunu \"Kısıtlama yok\" yapın. Menü adları sürüme göre değişir.</string>
+    <string name="readiness_tip_generic">Bazı telefonlar arka plandaki uygulamaları durdurur. Uygulama bilgisi\'nde arka plan etkinliğine izin verin veya pil kullanımını \"Kısıtlamasız\" yapın. Menü adları üreticiye göre değişir.</string>
+
+    <!-- Cihaz bilgisi (K8 verisi; kopyalanabilir). -->
+    <string name="readiness_device_title">Cihaz bilgisi</string>
+    <string name="readiness_device_model">Model: %1$s %2$s</string>
+    <string name="readiness_device_android">Android %1$s (API %2$d)</string>
+    <string name="readiness_device_multi_adv">Çoklu yayın: %1$s</string>
+    <string name="readiness_device_ext_adv">Genişletilmiş yayın: %1$s</string>
+    <string name="readiness_device_advertiser">LE yayıncı: %1$s</string>
+    <string name="readiness_value_yes">Evet</string>
+    <string name="readiness_value_no">Hayır</string>
+    <string name="readiness_value_unknown">Bilinmiyor</string>
+
+    <string name="readiness_start_standby">Nöbeti başlat</string>
+    <string name="readiness_stop_standby">Nöbeti durdur</string>
+    <string name="readiness_open_checklist">Hazırlık kontrol listesi</string>
+    <string name="readiness_back">Geri</string>
 </resources>
