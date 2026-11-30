@@ -14,16 +14,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -42,6 +48,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -57,10 +65,13 @@ import com.connect.mobile.readiness.ReadinessItemId
 import com.connect.mobile.readiness.ReadinessReport
 import com.connect.mobile.readiness.ReadinessStatus
 import com.connect.mobile.readiness.SettingsTarget
-import com.connect.mobile.ui.common.CenteredScrollColumn
 import com.connect.mobile.ui.common.ConnectCard
+import com.connect.mobile.ui.common.ConnectIconButton
+import com.connect.mobile.ui.common.ConnectPrimaryButton
 import com.connect.mobile.ui.common.ConnectScreenBackground
+import com.connect.mobile.ui.common.ConnectSecondaryButton
 import com.connect.mobile.ui.common.ErrorBanner
+import com.connect.mobile.ui.common.PageDots
 import com.connect.mobile.ui.common.VictimRoleHeader
 import com.connect.mobile.ui.theme.ConnectPalette
 
@@ -87,6 +98,7 @@ fun ReadinessScreen(
     val context = LocalContext.current
     val activity = LocalActivity.current
     var actionFailed by remember { mutableStateOf(false) }
+    val pagerState = rememberPagerState(pageCount = { READINESS_PAGE_COUNT })
 
     LifecycleResumeEffect(viewModel, context) {
         // Kullanıcı maddeyi başka yoldan düzeltmiş olabilir; eski "ayarlar açılamadı" bandı kalmasın.
@@ -150,46 +162,111 @@ fun ReadinessScreen(
     }
 
     ConnectScreenBackground(modifier = modifier) {
-        CenteredScrollColumn {
-            ConnectCard {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Geri düğmesi üst çubuktadır; alt kenarda kalırsa uzun listede kaybolur.
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.readiness_back), color = ConnectPalette.Primary, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            ConnectCard(modifier = Modifier.weight(1f)) {
                 VictimRoleHeader()
                 Text(
                     text = stringResource(R.string.readiness_title),
                     color = ConnectPalette.Primary,
-                    style = MaterialTheme.typography.titleLarge,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.02.em,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.semantics { heading() },
                 )
+                PageDots(
+                    current = pagerState.currentPage,
+                    count = READINESS_PAGE_COUNT,
+                    description = stringResource(R.string.readiness_page_indicator, pagerState.currentPage + 1, READINESS_PAGE_COUNT),
+                )
                 Text(
-                    text = stringResource(R.string.readiness_intro),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ConnectPalette.TextMuted,
+                    text = stringResource(readinessPageTitleRes(pagerState.currentPage)),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = ConnectPalette.Text,
+                    fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
                 )
                 if (state.blockedBy != null) ErrorBanner(text = stringResource(R.string.readiness_blocked_banner))
                 if (actionFailed) ErrorBanner(text = stringResource(R.string.readiness_action_failed))
 
-                for (item in state.report.items) {
-                    HorizontalDivider(color = ConnectPalette.Divider)
-                    ReadinessRow(item = item, onAction = { runAction(item.action) })
-                    if (item.id == ReadinessItemId.APP_HIBERNATION) {
-                        ManufacturerTipsSection(
-                            report = state.report,
-                            onOpenAppSettings = { runAction(ReadinessAction.OpenSettings(SettingsTarget.APP_DETAILS)) },
-                        )
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                ) { page ->
+                    Column(
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        when (page) {
+                            0 -> {
+                                Text(
+                                    text = stringResource(R.string.readiness_intro),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ConnectPalette.TextMuted,
+                                    textAlign = TextAlign.Center,
+                                )
+                                ReadinessItemList(
+                                    items = state.report.items.filter { it.required },
+                                    report = state.report,
+                                    runAction = runAction,
+                                )
+                            }
+                            1 -> ReadinessItemList(
+                                items = state.report.items.filterNot { it.required },
+                                report = state.report,
+                                runAction = runAction,
+                            )
+                            else -> DeviceInfoSection(report = state.report)
+                        }
                     }
                 }
-                HorizontalDivider(color = ConnectPalette.Divider)
-                DeviceInfoSection(report = state.report)
-
-                if (showStartButton && state.canStartStandby) {
-                    StandbyPrimaryButton(text = stringResource(R.string.readiness_start_standby), onClick = onStartStandby)
-                }
-                OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Text(stringResource(R.string.readiness_back), color = ConnectPalette.Primary)
-                }
             }
+
+            // Birincil eylem sabit: hangi sayfada olursa olsun görünür.
+            if (showStartButton && state.canStartStandby) {
+                ConnectPrimaryButton(text = stringResource(R.string.readiness_start_standby), onClick = onStartStandby)
+            }
+        }
+    }
+}
+
+/** Hazırlık listesi sayfa sayısı: zorunlu maddeler, önerilen maddeler, cihaz bilgisi. */
+private const val READINESS_PAGE_COUNT = 3
+
+private fun readinessPageTitleRes(page: Int): Int = when (page) {
+    0 -> R.string.readiness_page_required
+    1 -> R.string.readiness_page_optional
+    else -> R.string.readiness_page_device
+}
+
+@Composable
+private fun ReadinessItemList(
+    items: List<ReadinessItem>,
+    report: ReadinessReport,
+    runAction: (ReadinessAction) -> Unit,
+) {
+    items.forEach { item ->
+        HorizontalDivider(color = ConnectPalette.Divider)
+        ReadinessRow(item = item, onAction = { runAction(item.action) })
+        if (item.id == ReadinessItemId.APP_HIBERNATION) {
+            ManufacturerTipsSection(
+                report = report,
+                onOpenAppSettings = { runAction(ReadinessAction.OpenSettings(SettingsTarget.APP_DETAILS)) },
+            )
         }
     }
 }
@@ -197,13 +274,7 @@ fun ReadinessScreen(
 /** "Nöbeti başlat" birincil düğmesi (liste altı ve ana ekran ortak; ≥48 dp). */
 @Composable
 internal fun StandbyPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Button(
-        onClick = onClick,
-        colors = ButtonDefaults.buttonColors(containerColor = ConnectPalette.Primary, contentColor = ConnectPalette.White),
-        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
-    ) {
-        Text(text, fontWeight = FontWeight.Bold)
-    }
+    ConnectPrimaryButton(text = text, onClick = onClick, modifier = modifier)
 }
 
 @Composable
@@ -237,23 +308,41 @@ private fun ReadinessRow(item: ReadinessItem, onAction: () -> Unit) {
                 ReadinessStatusChip(text = status, item = item)
             }
             Text(text = description, style = MaterialTheme.typography.bodySmall, color = ConnectPalette.TextMuted)
-            if (tag != null) {
-                Text(
-                    text = tag,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (item.required) ConnectPalette.Primary else ConnectPalette.Footer,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
             if (showRestrictedHint) {
                 Text(text = restrictedHint, style = MaterialTheme.typography.bodySmall, color = ConnectPalette.WarningText)
             }
         }
         val action = item.action
-        if (action != ReadinessAction.None) {
-            OutlinedButton(onClick = onAction, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Text(stringResource(action.labelRes()), color = ConnectPalette.Primary, fontWeight = FontWeight.SemiBold)
+        // Etiket ve ayar simgesi aynı satırda: simge ayrı bir boş satır bırakmaz. Etiket metni TalkBack
+        // açıklamasında zaten var, bu yüzden görsel etiket ayrıca okunmaz.
+        if (tag != null || action is ReadinessAction.OpenSettings) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (tag != null) {
+                    Text(
+                        text = tag,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (item.required) ConnectPalette.Primary else ConnectPalette.Footer,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f).clearAndSetSemantics { },
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (action is ReadinessAction.OpenSettings) {
+                    ConnectIconButton(
+                        icon = painterResource(R.drawable.ic_settings_gear),
+                        contentDescription = stringResource(action.labelRes()),
+                        onClick = onAction,
+                    )
+                }
             }
+        }
+        if (action != ReadinessAction.None && action !is ReadinessAction.OpenSettings) {
+            ConnectSecondaryButton(text = stringResource(action.labelRes()), onClick = onAction)
         }
     }
 }
@@ -310,8 +399,12 @@ private fun ManufacturerTipsSection(report: ReadinessReport, onOpenAppSettings: 
             style = MaterialTheme.typography.bodySmall,
             color = ConnectPalette.WarningText,
         )
-        OutlinedButton(onClick = onOpenAppSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.readiness_action_app_settings), color = ConnectPalette.Primary)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            ConnectIconButton(
+                icon = painterResource(R.drawable.ic_settings_gear),
+                contentDescription = stringResource(R.string.readiness_action_app_settings),
+                onClick = onOpenAppSettings,
+            )
         }
     }
 }

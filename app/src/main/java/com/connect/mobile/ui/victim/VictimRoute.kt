@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,35 +16,48 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.connect.mobile.sos.SosState
+import com.connect.mobile.ui.common.ModalSheet
+import com.connect.mobile.ui.common.modalTransition
 import com.connect.mobile.ui.common.stackTransition
 import com.connect.mobile.ui.readiness.ReadinessScreen
 import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.readiness.StandbyControls
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.sos.VictimSosRoute
+import com.connect.mobile.ui.victim.profile.VictimProfileScreen
+import com.connect.mobile.victim.profile.VictimProfileViewModel
+
+/** Afetzede modunun ana yığını: ana ekran (kök) ve hazırlık listesi (üstünde). */
+private enum class VictimScreen { HOME, CHECKLIST }
 
 /**
  * OSP-86 (#3): Afetzede alt navigasyonu. OSP-92'nin [VictimSosRoute]'unu (geri sayım / aktif SOS / ana
- * ekran) sarar ve ana ekran ↔ hazırlık kontrol listesi geçişini ekler (kütüphane yok, AppRoot ile aynı
- * yığın animasyonu).
+ * ekran) sarar ve ana ekran ↔ hazırlık kontrol listesi geçişini ekler (AppRoot ile aynı yığın animasyonu).
+ *
+ * OSP-91 (E1): profil ve rıza, SOS durumundan bağımsız olarak üstte açılan bir pencere (alttan kayan sayfa)
+ * olarak açılır. Aktif SOS sırasında da erişilebilir kalır: rıza geri çekme ve silme bu yoldan yapılır ve
+ * SOS kontrolcüsüne bildirilir. Geri sayım ("İyi misiniz?") başlarsa profil otomatik kapanır; bu ekran hiçbir
+ * zaman profilin arkasında kalmaz.
  *
  * SOS önceliği: liste yalnızca SOS durumu Off veya Standby iken çizilir. Liste açıkken geri sayım başlarsa
- * aynı kompozisyonda [VictimSosRoute]'a geçilir (animasyonsuz) ve kayıtlı bayrak sıfırlanır; "İyi misiniz?"
- * ekranı hiçbir zaman listenin arkasında kalmaz ve "İyiyim" ana ekrana döner.
+ * aynı kompozisyonda [VictimSosRoute]'a geçilir (animasyonsuz) ve kayıtlı bayrak sıfırlanır.
  */
 @Composable
 fun VictimRoute(
     sosViewModel: SosViewModel,
     readinessViewModel: ReadinessViewModel,
+    profileViewModel: VictimProfileViewModel,
     onChangeMode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val sosState by sosViewModel.state.collectAsStateWithLifecycle()
     val sosIdle = sosState is SosState.Off || sosState is SosState.Standby
     var checklistRequested by rememberSaveable { mutableStateOf(false) }
+    var profileRequested by rememberSaveable { mutableStateOf(false) }
     // SOS, Off/Standby dışına çıktı mı (geri dönüşte de bayrak bir kez daha sıfırlanır).
     var leftIdle by rememberSaveable { mutableStateOf(false) }
     val showChecklist = checklistRequested && sosIdle
+    val screen = if (showChecklist) VictimScreen.CHECKLIST else VictimScreen.HOME
 
     LaunchedEffect(sosIdle) {
         if (!sosIdle || leftIdle) {
@@ -51,6 +66,11 @@ fun VictimRoute(
             readinessViewModel.clearBlocked()
         }
         leftIdle = !sosIdle
+    }
+
+    // Geri sayım "İyi misiniz?" ekranı her zaman en önde kalmalı: profil penceresi bu sırada kapanır.
+    LaunchedEffect(sosState) {
+        if (sosState is SosState.Countdown) profileRequested = false
     }
 
     // Çıkış animasyonundaki ana ekrana gelen geç dokunuş, SOS sürerken listeyi yeniden istemesin.
@@ -63,41 +83,63 @@ fun VictimRoute(
         checklistRequested = false
         readinessViewModel.clearBlocked()
     }
+    val openProfile = { profileRequested = true }
+    val closeProfile = { profileRequested = false }
     BackHandler(enabled = showChecklist, onBack = closeChecklist)
+    BackHandler(enabled = profileRequested, onBack = closeProfile)
 
-    val slide = stackTransition<Boolean> { checklist -> if (checklist) 1 else 0 }
-    AnimatedContent(
-        targetState = showChecklist,
-        transitionSpec = {
-            // SOS ekranı listenin yerine hemen gelir; normal geçişte yığın animasyonu.
-            if (sosIdle) slide() else EnterTransition.None togetherWith ExitTransition.None
-        },
-        label = "victim-route",
-        modifier = modifier,
-    ) { checklist ->
-        if (checklist) {
-            ReadinessScreen(
-                viewModel = readinessViewModel,
-                showStartButton = sosState is SosState.Off,
-                onStartStandby = { if (readinessViewModel.startStandby()) checklistRequested = false },
-                onBack = closeChecklist,
-            )
-        } else {
-            VictimSosRoute(
-                viewModel = sosViewModel,
-                onChangeMode = onChangeMode,
-                standbyControls = {
-                    StandbyControls(
-                        sosState = sosState,
-                        onStartStandby = {
-                            // Kapı reddederse liste açılır ve engelleyen maddeler bantla gösterilir.
-                            if (!readinessViewModel.startStandby()) openChecklist()
-                        },
-                        onStopStandby = readinessViewModel::stopStandby,
-                        onOpenChecklist = openChecklist,
-                    )
-                },
-            )
+    Box(modifier = modifier.fillMaxSize()) {
+        val slide = stackTransition<VictimScreen> { if (it == VictimScreen.HOME) 0 else 1 }
+        AnimatedContent(
+            targetState = screen,
+            transitionSpec = {
+                // SOS ekranı listenin yerine hemen gelir; normal geçişte yığın animasyonu.
+                if (sosIdle) slide() else EnterTransition.None togetherWith ExitTransition.None
+            },
+            label = "victim-route",
+        ) { current ->
+            when (current) {
+                VictimScreen.CHECKLIST -> ReadinessScreen(
+                    viewModel = readinessViewModel,
+                    showStartButton = sosState is SosState.Off,
+                    onStartStandby = { if (readinessViewModel.startStandby()) checklistRequested = false },
+                    onBack = closeChecklist,
+                )
+                VictimScreen.HOME -> VictimSosRoute(
+                    viewModel = sosViewModel,
+                    onChangeMode = onChangeMode,
+                    onOpenProfile = openProfile,
+                    standbyControls = {
+                        StandbyControls(
+                            sosState = sosState,
+                            onStartStandby = {
+                                // Kapı reddederse liste açılır ve engelleyen maddeler bantla gösterilir.
+                                if (!readinessViewModel.startStandby()) openChecklist()
+                            },
+                            onStopStandby = readinessViewModel::stopStandby,
+                        )
+                    },
+                    secondaryActions = {
+                        VictimHomeActions(
+                            onChecklist = openChecklist,
+                            onProfile = openProfile,
+                        )
+                    },
+                )
+            }
+        }
+
+        // Profil penceresi: SOS penceresinin de üstünde açılır (alttan kayar, aşağı süzülerek kapanır).
+        AnimatedContent(
+            targetState = profileRequested,
+            transitionSpec = modalTransition<Boolean> { it },
+            label = "victim-profile",
+        ) { open ->
+            if (open) {
+                ModalSheet {
+                    VictimProfileScreen(viewModel = profileViewModel, onBack = closeProfile)
+                }
+            }
         }
     }
 }

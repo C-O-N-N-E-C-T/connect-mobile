@@ -1,0 +1,129 @@
+package com.connect.mobile.victim.profile
+
+import com.connect.mobile.protocol.BloodType
+import com.connect.mobile.sos.SosController
+import com.connect.mobile.sos.SosEvent
+import com.connect.mobile.sos.SosState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** OSP-91: profil ViewModel'i. Depo ve SOS kontrolcüsü bellek içi sahtelerle test edilir. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class VictimProfileViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before fun setUp() = Dispatchers.setMain(dispatcher)
+    @After fun tearDown() = Dispatchers.resetMain()
+
+    private class FakeProfileStore(var stored: VictimProfile? = null) : VictimProfileStore {
+        override suspend fun read(): VictimProfile? = stored
+        override suspend fun write(profile: VictimProfile) {
+            stored = profile
+        }
+        override suspend fun clear() {
+            stored = null
+        }
+    }
+
+    private class RecordingSos(initial: SosState = SosState.Off) : SosController {
+        private val _state = MutableStateFlow(initial)
+        override val state: StateFlow<SosState> = _state
+        val events = mutableListOf<SosEvent>()
+        override fun send(event: SosEvent) {
+            events += event
+        }
+        fun set(state: SosState) {
+            _state.value = state
+        }
+    }
+
+    private val active = SosState.SosActive(sessionId = 3, seq = 0, startedAtEpochMs = 0)
+
+    @Test fun defaultsAreLoadedWhenNothingStored() = runTest(dispatcher) {
+        val vm = VictimProfileViewModel(FakeProfileStore(), RecordingSos())
+        advanceUntilIdle()
+        assertEquals(VictimProfile.DEFAULT, vm.profile.value)
+        assertFalse(vm.profile.value.share.anyEnabled)
+    }
+
+    @Test fun consentStartsOffAndChangesArePersisted() = runTest(dispatcher) {
+        val store = FakeProfileStore()
+        val vm = VictimProfileViewModel(store, RecordingSos())
+        advanceUntilIdle()
+        vm.setShare(ShareField.BLOOD_TYPE, true)
+        vm.setBloodType(BloodType.A_POS)
+        advanceUntilIdle()
+        assertTrue(vm.profile.value.share.bloodType)
+        assertEquals(BloodType.A_POS, store.stored?.bloodType)
+    }
+
+    @Test fun invalidHeadcountIsRejected() = runTest(dispatcher) {
+        val vm = VictimProfileViewModel(FakeProfileStore(), RecordingSos())
+        advanceUntilIdle()
+        vm.setHeadcount(0)
+        vm.setHeadcount(256)
+        assertEquals(1, vm.profile.value.headcount)
+        vm.setHeadcount(12)
+        assertEquals(12, vm.profile.value.headcount)
+    }
+
+    @Test fun changesDuringActiveSosNotifyControllerWithProfileChanged() = runTest(dispatcher) {
+        val sos = RecordingSos(active)
+        val vm = VictimProfileViewModel(FakeProfileStore(), sos)
+        advanceUntilIdle()
+        vm.setShare(ShareField.GENDER, true)
+        runCurrent()
+        assertEquals(listOf<SosEvent>(SosEvent.ProfileChanged), sos.events)
+    }
+
+    @Test fun changesWhenNoSosDoNotNotifyController() = runTest(dispatcher) {
+        val sos = RecordingSos(SosState.Off)
+        val vm = VictimProfileViewModel(FakeProfileStore(), sos)
+        advanceUntilIdle()
+        vm.setShare(ShareField.GENDER, true)
+        runCurrent()
+        assertTrue(sos.events.isEmpty())
+    }
+
+    @Test fun withdrawConsentsClearsValuesStoresAndNotifiesDuringSos() = runTest(dispatcher) {
+        val store = FakeProfileStore()
+        val sos = RecordingSos(active)
+        val vm = VictimProfileViewModel(store, sos)
+        advanceUntilIdle()
+        vm.setShare(ShareField.BLOOD_TYPE, true)
+        vm.setBloodType(BloodType.O_POS)
+        advanceUntilIdle()
+        vm.withdrawConsents()
+        advanceUntilIdle()
+        assertFalse(vm.profile.value.share.anyEnabled)
+        assertNull(vm.profile.value.bloodType)
+        assertNull(store.stored?.bloodType)
+        assertFalse(store.stored!!.share.anyEnabled)
+        assertTrue(sos.events.last() == SosEvent.ProfileChanged)
+    }
+
+    @Test fun deleteProfileClearsStoreAndResetsToDefaults() = runTest(dispatcher) {
+        val store = FakeProfileStore(VictimProfile(headcount = 7, bloodType = BloodType.AB_NEG))
+        val vm = VictimProfileViewModel(store, RecordingSos())
+        advanceUntilIdle()
+        vm.deleteProfile()
+        advanceUntilIdle()
+        assertEquals(VictimProfile.DEFAULT, vm.profile.value)
+        assertNull(store.stored)
+    }
+}

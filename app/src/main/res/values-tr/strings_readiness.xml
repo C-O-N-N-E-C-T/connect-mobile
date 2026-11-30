@@ -74,4 +74,8 @@
     <string name="readiness_stop_standby">Nöbeti durdur</string>
     <string name="readiness_open_checklist">Hazırlık kontrol listesi</string>
     <string name="readiness_back">Geri</string>
+    <string name="readiness_page_required">Zorunlu</string>
+    <string name="readiness_page_optional">Önerilen</string>
+    <string name="readiness_page_device">Cihaz bilgisi</string>
+    <string name="readiness_page_indicator">Sayfa %1$d / %2$d</string>
 </resources>

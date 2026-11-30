@@ -20,6 +20,7 @@ import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.theme.ConnectTheme
 import com.connect.mobile.ui.victim.VictimRoute
+import com.connect.mobile.victim.profile.VictimProfileViewModel
 
 /** OSP-73: BiometricPrompt yalnızca FragmentActivity üzerinde çalışır (ComponentActivity'nin alt sınıfı). */
 class MainActivity : FragmentActivity() {
@@ -55,10 +56,15 @@ class MainActivity : FragmentActivity() {
                         val readinessViewModel: ReadinessViewModel = viewModel(
                             factory = viewModelFactory { initializer { container.newReadinessViewModel() } },
                         )
+                        // OSP-91 (E1): afetzede profili ve rıza (yalnızca Afetzede dalında oluşur).
+                        val profileViewModel: VictimProfileViewModel = viewModel(
+                            factory = viewModelFactory { initializer { container.newVictimProfileViewModel() } },
+                        )
                         Scaffold { padding ->
                             VictimRoute(
                                 sosViewModel = sosViewModel,
                                 readinessViewModel = readinessViewModel,
+                                profileViewModel = profileViewModel,
                                 onChangeMode = { onChangeMode() },
                                 modifier = Modifier.padding(padding).consumeWindowInsets(padding),
                             )

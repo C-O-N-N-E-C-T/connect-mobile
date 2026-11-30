@@ -28,8 +28,12 @@ fun VictimSosRoute(
     viewModel: SosViewModel,
     onChangeMode: () -> Unit,
     modifier: Modifier = Modifier,
-    // OSP-86 (#3): ana ekrandaki nöbet düğmeleri (Başlat / Durdur / Kontrol listesi); varsayılan boş.
+    // OSP-86 (#3): ana ekrandaki birincil nöbet düğmesi (Başlat / Durdur); varsayılan boş.
     standbyControls: @Composable () -> Unit = {},
+    // OSP-91 (E1) / OSP-86: ana ekrandaki ikincil eylemler (hazırlık, profil); varsayılan boş.
+    secondaryActions: @Composable () -> Unit = {},
+    // OSP-91 (E1): aktif SOS ekranından profil ve rıza penceresini açar (rıza geri çekme için).
+    onOpenProfile: () -> Unit = {},
 ) {
     val sosState by viewModel.state.collectAsStateWithLifecycle()
     val elapsedRealtimeNow by produceState(viewModel.elapsedRealtimeNow(), viewModel) {
@@ -67,6 +71,7 @@ fun VictimSosRoute(
                     elapsedMs = elapsedSinceMs(s.startedAtEpochMs, wallNow),
                     advertisingError = s.advertisingError,
                     onStop = viewModel::stopSos,
+                    onOpenProfile = onOpenProfile,
                 )
             }
             SosState.Off, SosState.Standby -> VictimHomeScreen(
@@ -74,6 +79,7 @@ fun VictimSosRoute(
                 onChangeMode = onChangeMode,
                 onManualSos = viewModel::manualSos,
                 standbyControls = standbyControls,
+                secondaryActions = secondaryActions,
                 debugTrigger = {
                     DebugSosTriggerButton(
                         onTrigger = viewModel::debugTriggerCountdown,

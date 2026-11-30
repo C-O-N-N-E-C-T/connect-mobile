@@ -2,11 +2,15 @@ package com.connect.mobile.ui.victim
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,11 +30,10 @@ import com.connect.mobile.R
 import com.connect.mobile.sos.SosState
 import com.connect.mobile.sos.TriggerSource
 import com.connect.mobile.ui.common.CenteredScrollColumn
-import com.connect.mobile.ui.common.ChangeModeButton
 import com.connect.mobile.ui.common.ConnectCard
-import com.connect.mobile.ui.common.VictimRoleHeader
-import com.connect.mobile.ui.common.SosStatusChip
 import com.connect.mobile.ui.common.ConnectScreenBackground
+import com.connect.mobile.ui.common.SosStatusChip
+import com.connect.mobile.ui.common.VictimRoleHeader
 import com.connect.mobile.ui.sos.HoldToSosButton
 import com.connect.mobile.ui.sos.SOS_HOLD_TOTAL_MS
 import com.connect.mobile.ui.sos.SosFillOverlay
@@ -40,8 +43,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * OSP-84 (#1) / OSP-96 / OSP-98: Afetzede ana ekranı. Giriş ekranıyla aynı kart düzeni: ortalanmış marka başlığı,
- * durum ve açıklama kartın içinde, yuvarlak SOS düğmesi ve mod değiştirme düğmesi.
+ * OSP-84 (#1) / OSP-96 / OSP-98: Afetzede ana ekranı. Giriş ekranıyla aynı kart düzeni: marka başlığı, durum,
+ * yuvarlak SOS düğmesi. Altta birincil eylem (nöbet), ikincil eylemler (hazırlık ve profil ızgarası) ve
+ * sade bir "Mod değiştir" metin düğmesi.
  *
  * SOS düğmesi 3 sn basılı tutulunca halka her saniye büyür; 3. saniyede kırmızı daire ekranı kaplar ve SOS açılır.
  * Mod değiştirme yalnızca SOS durumu Off iken mümkündür; aksi halde düğme pasiftir ve neden açıklanır.
@@ -54,8 +58,10 @@ fun VictimHomeScreen(
     modifier: Modifier = Modifier,
     // Yalnızca debug derlemesinde dolu (geri sayım tetikleyicisi); release'te boş.
     debugTrigger: @Composable () -> Unit = {},
-    // OSP-86 (#3): nöbet düğmeleri; mod değiştirme engel metninin hemen üstünde çizilir.
+    // OSP-86 (#3): birincil nöbet düğmesi (Nöbeti başlat / durdur).
     standbyControls: @Composable () -> Unit = {},
+    // OSP-91 (E1) ve OSP-86: ikincil eylemler (hazırlık listesi, profil) ızgarası.
+    secondaryActions: @Composable () -> Unit = {},
 ) {
     val canChangeMode = sosState is SosState.Off
     val scope = rememberCoroutineScope()
@@ -74,19 +80,13 @@ fun VictimHomeScreen(
                     color = ConnectPalette.Primary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.2.em,
+                    letterSpacing = 0.02.em,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.semantics { heading() },
                 )
                 SosStatusChip(
                     text = stringResource(R.string.victim_sos_state, stringResource(sosState.labelRes())),
                     active = sosState !is SosState.Off,
-                )
-                Text(
-                    text = stringResource(R.string.victim_home_placeholder),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ConnectPalette.TextMuted,
-                    textAlign = TextAlign.Center,
                 )
 
                 HoldToSosButton(
@@ -116,17 +116,39 @@ fun VictimHomeScreen(
                     textAlign = TextAlign.Center,
                 )
 
-                standbyControls()
+                // Eylem bloğu: birincil ve ikincil düğmeler arasında tutarlı 12dp boşluk.
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    standbyControls()
+                    secondaryActions()
+                }
+
+                // Mod değiştirme az önemli ve geri alınması istenmeyen eylem: metin düğmesi (skill kuralı).
+                TextButton(
+                    onClick = onChangeMode,
+                    enabled = canChangeMode,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.mode_change),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (canChangeMode) ConnectPalette.Primary else ConnectPalette.TextMuted,
+                    )
+                }
+                // Düğme pasifken nedenini hemen altında gösterir.
                 if (!canChangeMode) {
                     Text(
                         text = stringResource(
                             if (sosState is SosState.Standby) R.string.victim_blocked_standby else R.string.victim_blocked_active,
                         ),
+                        style = MaterialTheme.typography.bodySmall,
                         color = ConnectPalette.Danger,
                         textAlign = TextAlign.Center,
                     )
                 }
-                ChangeModeButton(enabled = canChangeMode, onClick = onChangeMode)
                 debugTrigger()
             }
         }

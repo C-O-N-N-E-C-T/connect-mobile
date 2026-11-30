@@ -49,6 +49,7 @@ import com.connect.mobile.R
 import com.connect.mobile.sos.AdvertisingError
 import com.connect.mobile.ui.common.EarthquakeWarningIcon
 import com.connect.mobile.ui.common.HeartPulseIcon
+import com.connect.mobile.ui.common.ConnectSecondaryButton
 import com.connect.mobile.ui.theme.ConnectPalette
 import kotlinx.coroutines.launch
 
@@ -83,12 +84,14 @@ fun SosPromptScreen(
         )
         Button(
             onClick = onImOk,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
         ) {
             Text(stringResource(R.string.sos_prompt_im_ok))
         }
         Button(
             onClick = onNeedHelp,
+            shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.error,
                 contentColor = MaterialTheme.colorScheme.onError,
@@ -110,6 +113,8 @@ fun ActiveSosScreen(
     advertisingError: AdvertisingError?,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    // OSP-91 (E1): profil ve rıza penceresi (rıza geri çekme ve silme için). Null ise düğme çizilmez.
+    onOpenProfile: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.fillMaxSize().padding(horizontal = 24.dp),
@@ -176,6 +181,14 @@ fun ActiveSosScreen(
             modifier = Modifier.padding(top = 12.dp, bottom = 28.dp),
         )
         HoldToStopButton(onConfirmed = onStop, modifier = Modifier.fillMaxWidth())
+        if (onOpenProfile != null) {
+            // İkincil eylem: durdurma düğmesinden ayrı ve daha az belirgin (skill: yıkıcı eylemler bitişik durmaz).
+            ConnectSecondaryButton(
+                text = stringResource(R.string.profile_open),
+                onClick = onOpenProfile,
+                modifier = Modifier.padding(top = 16.dp),
+            )
+        }
     }
 }
 
