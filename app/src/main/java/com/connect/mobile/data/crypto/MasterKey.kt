@@ -30,10 +30,15 @@ interface MasterKey {
 
     /**
      * Anahtarı Keystore'dan siler. YALNIZCA anahtar kalıcı olarak kullanılamaz olduğunda (bkz.
-     * [isPermanentKeyFailure]) oturum deposu için çağrılır; DB anahtarı için asla çağrılmaz.
+     * [isPermanentKeyFailure]) oturum deposu için çağrılır. DB anahtarı için yalnızca OSP-85 kurtarma
+     * yolunda, şifreli DB dosyaları silindikten SONRA çağrılır (bkz. DbKeyProvider.discardAfterUnrecoverable).
      */
     @Throws(GeneralSecurityException::class)
     fun deleteKey()
+
+    /** OSP-85: anahtar (alias) Keystore'da var mı; üretmez, silmez. */
+    @Throws(GeneralSecurityException::class)
+    fun hasKey(): Boolean
 }
 
 /** Keystore'da beklenen ana anahtar yok (ör. Keystore sıfırlandı). Geçici hata DEĞİLDİR. */
@@ -65,6 +70,8 @@ class AndroidKeystoreMasterKey(private val alias: String) : MasterKey {
     override fun deleteKey() = synchronized(KEYSTORE_LOCK) {
         if (AndroidKeystore.hasKey(alias)) AndroidKeystore.deleteKey(alias)
     }
+
+    override fun hasKey(): Boolean = synchronized(KEYSTORE_LOCK) { AndroidKeystore.hasKey(alias) }
 
     companion object {
         /** Keystore süreç genelinde tek olduğu için kilit de süreç genelinde tektir. */
@@ -98,6 +105,9 @@ internal fun Throwable.isCiphertextCorruption(): Boolean =
  *   (alias'ta başka türde bir girdi varsa) bunu atar.
  * Neden zinciri de taranır: Keystore bunları bazen ProviderException içinde sarar.
  * Bu kontrol [isTransientCryptoFailure]'dan ÖNCE yapılmalıdır (ikisi de GeneralSecurityException olabilir).
+ *
+ * OSP-85 notu: DB anahtarı için bu sınıflandırma "belirsiz" sayılır, doğrudan silme gerekçesi değildir;
+ * keystore2 bazı geçici durumlarda da UnrecoverableKeyException atabilir (bkz. DbRecovery).
  */
 internal fun Throwable.isPermanentKeyFailure(): Boolean =
     generateSequence(this) { it.cause }.take(8).any {

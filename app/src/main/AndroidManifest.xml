@@ -132,5 +132,21 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+
+        <!-- OSP-85: WorkManager otomatik başlatması kapatılır; ConnectApplication (Configuration.Provider)
+             ilk WorkManager.getInstance() çağrısında isteğe bağlı başlatır. Uygulama bunu yalnızca günlük
+             temizlik işini planlarken yapar (şifreli DB varken ya da ilk kez oluşturulduğunda); DB'si olmayan
+             cihazda WorkManager'ın şifresiz iç DB'si hiç açılmaz. Sağlayıcının kendisi (lifecycle-process vb.
+             için) kalır; yalnızca WorkManager girdisi silinir. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
     </application>
 </manifest>

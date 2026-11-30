@@ -194,6 +194,59 @@ class DbKeyProviderTest {
         assertFalse(file.exists())
     }
 
+    /** OSP-85: kurtarma yolu anahtar dosyasını ve Keystore DB anahtarını birlikte siler; sonra temiz anahtar. */
+    @Test fun discardAfterUnrecoverableDeletesKeyFileAndMasterKey() = runTest {
+        val file = keyFile()
+        val master = FakeMasterKey()
+        val p = DbKeyProvider(file, master, noData)
+        val old = p.getOrCreateKey()
+        master.lose()
+        assertUnrecoverable { p.getOrCreateKey() }
+
+        p.discardAfterUnrecoverable()
+        assertFalse(file.exists())
+        assertFalse(File(file.path + ".tmp").exists())
+        assertEquals(1, master.deleted)
+
+        val fresh = p.getOrCreateKey()
+        assertEquals(32, fresh.size)
+        assertFalse(old.contentEquals(fresh))
+        assertEquals(2, master.generated)
+    }
+
+    /** OSP-85: DB açıcısının silme kararı bu nedenlere dayanır; kesin/belirsiz ayrımı doğru etiketlenmeli. */
+    @Test fun unrecoverableReasonsAreClassified() = runTest {
+        suspend fun reasonOf(block: suspend () -> Unit): DbKeyUnrecoverableException.Reason = try {
+            block()
+            throw AssertionError("expected DbKeyUnrecoverableException")
+        } catch (e: DbKeyUnrecoverableException) {
+            e.reason
+        }
+
+        val missingFile = File(tmp.newFolder(), DbKeyProvider.FILE_NAME)
+        assertEquals(DbKeyUnrecoverableException.Reason.KEY_FILE_MISSING_WITH_DATA, reasonOf { DbKeyProvider(missingFile, FakeMasterKey(), { true }).getOrCreateKey() })
+
+        val lostFile = File(tmp.newFolder(), DbKeyProvider.FILE_NAME)
+        val lost = FakeMasterKey()
+        DbKeyProvider(lostFile, lost, noData).getOrCreateKey()
+        lost.lose()
+        assertEquals(DbKeyUnrecoverableException.Reason.MASTER_KEY_MISSING, reasonOf { DbKeyProvider(lostFile, lost, noData).getOrCreateKey() })
+
+        val corruptFile = File(tmp.newFolder(), DbKeyProvider.FILE_NAME)
+        val m = FakeMasterKey()
+        DbKeyProvider(corruptFile, m, noData).getOrCreateKey()
+        corruptFile.writeBytes(corruptFile.readBytes().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() })
+        assertEquals(DbKeyUnrecoverableException.Reason.WRAPPED_KEY_CORRUPT, reasonOf { DbKeyProvider(corruptFile, m, noData).getOrCreateKey() })
+        corruptFile.writeBytes(byteArrayOf(1, 2, 3))
+        assertEquals(DbKeyUnrecoverableException.Reason.WRAPPED_KEY_CORRUPT, reasonOf { DbKeyProvider(corruptFile, m, noData).getOrCreateKey() })
+
+        val unusableFile = File(tmp.newFolder(), DbKeyProvider.FILE_NAME)
+        val u = FakeMasterKey()
+        DbKeyProvider(unusableFile, u, noData).getOrCreateKey()
+        u.failure = UnrecoverableKeyException("Failed to obtain information about key")
+        assertEquals(DbKeyUnrecoverableException.Reason.MASTER_KEY_UNUSABLE, reasonOf { DbKeyProvider(unusableFile, u, noData).getOrCreateKey() })
+    }
+
     @Test fun sqlCipherRawKeyFormat() = runTest {
         val key = ByteArray(32) { it.toByte() }
         val raw = String(DbKeyProvider.toSqlCipherRawKey(key), Charsets.US_ASCII)
