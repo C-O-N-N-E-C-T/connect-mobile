@@ -45,7 +45,7 @@ class LocalDataModule(context: Context, private val log: AppLogger) {
 
     // OSP-85: DB ilk kullanımda IO iş parçacığında açılır. Kurtarma olayı (anahtar kaybı → DB silindi)
     // release'de de uyarı olarak loglanır; mesajlarda anahtar/kayıt içeriği yoktur. DB ilk kez
-    // oluşturulduğunda günlük temizlik işi planlanır (WorkManager ancak o zaman başlatılır).
+    // oluşturulduğunda günlük temizlik işi planlanır (WorkManager'ı ayrıca OSP-87 nöbet öz denetimi başlatır).
     private val databaseOpener: EncryptedDbOpener<ConnectDatabase> by lazy {
         EncryptedDbOpener(
             dbFile = databaseFile,
@@ -86,7 +86,7 @@ class LocalDataModule(context: Context, private val log: AppLogger) {
         )
     }
 
-    /** Günlük temizlik işini KEEP ile kuyruğa alır; WorkManager ilk kez burada (isteğe bağlı) başlar. */
+    /** Günlük temizlik işini KEEP ile kuyruğa alır; WorkManager burada ya da OSP-87 öz denetiminde (isteğe bağlı) başlar. */
     private fun scheduleRetentionWork() {
         RetentionWork.schedule(WorkManager.getInstance(appContext))
     }
