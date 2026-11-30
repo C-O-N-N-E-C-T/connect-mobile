@@ -49,7 +49,7 @@ New:
 - `ui/victim/VictimRoute.kt`
 - 7 test files.
 
-Filled in: `res/values{,-tr}/strings_readiness.xml`, 64 strings each.
+Filled in: `res/values{,-tr}/strings_readiness.xml`, 61 strings each.
 
 Changed shared or other people's files:
 
