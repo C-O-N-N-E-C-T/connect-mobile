@@ -33,7 +33,6 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.connect.mobile.R
-import com.connect.mobile.ui.common.SupplementaryDisclaimer
 
 /**
  * "Kilidi Aç" ekranı (OSP-73). Kurtarıcı Modu ve PII ekranlarından önce gösterilir; ekran açılınca
@@ -130,7 +129,6 @@ fun BiometricGate(onUnlocked: () -> Unit, onSignInOnline: () -> Unit, modifier: 
         OutlinedButton(onClick = onSignInOnline, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.lock_sign_in_online))
         }
-        SupplementaryDisclaimer(modifier = Modifier.fillMaxWidth())
     }
 }
 

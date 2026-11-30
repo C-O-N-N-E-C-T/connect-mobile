@@ -16,7 +16,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.connect.mobile.R
 import com.connect.mobile.auth.AuthError
-import com.connect.mobile.ui.common.SupplementaryDisclaimer
 import com.connect.mobile.ui.common.messageRes
 
 /**
@@ -46,6 +45,5 @@ fun LockedScreen(
         Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.sync_locked_sign_in))
         }
-        SupplementaryDisclaimer(modifier = Modifier.fillMaxWidth())
     }
 }

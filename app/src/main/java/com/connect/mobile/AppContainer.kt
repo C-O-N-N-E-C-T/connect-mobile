@@ -36,14 +36,13 @@ import com.connect.mobile.data.supabase.LazyAuthGateway
 import com.connect.mobile.data.supabase.NotConfiguredAuthGateway
 import com.connect.mobile.data.supabase.SupabaseAuthGateway
 import com.connect.mobile.data.supabase.SupabaseKtAuthGateway
-import com.connect.mobile.mode.AppModeStore
-import com.connect.mobile.mode.DataStoreAppModeStore
 import com.connect.mobile.sos.FakeSosController
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sync.EmptyOutboxStore
 import com.connect.mobile.system.BootWallFloor
 import com.connect.mobile.sync.ReconnectSync
 import com.connect.mobile.ui.AppModeViewModel
+import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.RescuerAuthViewModel
 import com.connect.mobile.util.AppLogger
 import kotlinx.coroutines.CancellationException
@@ -172,17 +171,18 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         }
     }
 
-    // OSP-84: kalıcı mod seçimi; düz DataStore (files/datastore/connect_app_mode.preferences_pb).
-    // Keystore'a bağlı değildir: anahtar bozulsa bile Afetzede modu açılabilmeli.
-    val appModeStore: AppModeStore by lazy {
-        DataStoreAppModeStore.create(produceFile = { appContext.dataStoreFile(DataStoreAppModeStore.FILE_NAME) })
-    }
-
     // OSP-84: ortak SOS durum makinesi. TODO(#4): gerçek nöbetçi servis bağlanınca FakeSosController kalkar.
     val sosController: SosController by lazy {
         FakeSosController(scope = appScope, monotonicClock = monotonicClock, wallClock = System::currentTimeMillis)
     }
 
+
+    // OSP-92 (#7): afetzede SOS ekranlarının ViewModel'i (FakeSosController ile; #4 gelince aynı arayüz).
+    fun newSosViewModel() = SosViewModel(
+        controller = sosController,
+        monotonicClock = monotonicClock,
+        wallClock = System::currentTimeMillis,
+    )
     /**
      * OSP-85: uygulama açılışında (MainActivity) çağrılır; süreç başına bir kez, IO'da: 30 gün temizliği
      * (arka plan modu, asla silmez) ve yalnızca şifreli DB varsa günlük işin planlanması.
@@ -192,7 +192,9 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         localData.maintenance.start(appScope)
     }
 
-    fun newAppModeViewModel() = AppModeViewModel(store = appModeStore, sosState = sosController.state, log = log)
+    // OSP-108: mod kalıcı değil; her açılışta mod seçimi (SOS aktifse Afetzede).
+    fun newAppModeViewModel() = AppModeViewModel(sosState = sosController.state)
+
 
     fun newRescuerAuthViewModel() = RescuerAuthViewModel(
         login = LoginUseCase(

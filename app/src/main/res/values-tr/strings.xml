@@ -12,6 +12,9 @@
     <string name="login_hide_password">Gizle</string>
     <string name="login_submit">Giriş yap</string>
     <string name="login_online_note">Göreve çıkmadan önce çevrimiçi giriş gereklidir.</string>
+    <!-- OSP-94: giriş kartı başlığı ve alt bilgi (web ile aynı metin). -->
+    <string name="login_system_label">AFET KOORDİNASYON BİLGİ SİSTEMİ</string>
+    <string name="login_footer">Bu sistem yalnızca yetkili kullanıcılar içindir. Tüm erişimler kayıt altına alınır.</string>
     <string name="login_logged_out">Oturumunuz kapatıldı.</string>
     <string name="login_progress_signing_in">Giriş yapılıyor…</string>
     <string name="login_progress_binding">Görev yetkisi doğrulanıyor…</string>

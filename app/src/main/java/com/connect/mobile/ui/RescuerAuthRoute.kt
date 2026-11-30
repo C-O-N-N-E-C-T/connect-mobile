@@ -1,5 +1,6 @@
 package com.connect.mobile.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,7 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.connect.mobile.R
-import com.connect.mobile.ui.common.SupplementaryDisclaimer
+import com.connect.mobile.ui.common.stackTransition
 import com.connect.mobile.ui.lock.BiometricGate
 import com.connect.mobile.ui.login.LoginScreen
 import com.connect.mobile.ui.mission.LockedScreen
@@ -37,44 +38,70 @@ fun RescuerAuthRoute(
     Scaffold { padding ->
         // imePadding: the keyboard must not cover the password field or the Sign in button.
         val modifier = Modifier.padding(padding).consumeWindowInsets(padding).imePadding()
-        when (val s = state) {
-            AuthUiState.Bootstrapping -> Busy(R.string.loading, modifier)
-            AuthUiState.LoggingOut -> Busy(R.string.mission_logging_out, modifier)
-            // OSP-73: Field Rescuer Mode only after biometric / device credential (restart, >15 min background).
-            is AuthUiState.MissionActive -> if (locked) {
-                BiometricGate(
-                    onUnlocked = viewModel::onUnlocked,
-                    onSignInOnline = viewModel::signInFromLock,
+        // OSP-95: anahtar ekran türüdür; giriş hatası ya da ilerleme metni gibi aynı ekrandaki değişiklikler
+        // animasyon tetiklemez, yalnızca ekran değiştiğinde (ör. giriş → görev) geçiş yapılır.
+        AnimatedContent(
+            targetState = state,
+            contentKey = { rescuerScreenKind(it, locked) },
+            transitionSpec = stackTransition(rank = { rescuerRank(rescuerScreenKind(it, locked)) }),
+            label = "rescuer",
+        ) { s ->
+            when (s) {
+                AuthUiState.Bootstrapping -> Busy(R.string.loading, modifier)
+                AuthUiState.LoggingOut -> Busy(R.string.mission_logging_out, modifier)
+                // OSP-73: Field Rescuer Mode only after biometric / device credential (restart, >15 min background).
+                is AuthUiState.MissionActive -> if (locked) {
+                    BiometricGate(
+                        onUnlocked = viewModel::onUnlocked,
+                        onSignInOnline = viewModel::signInFromLock,
+                        modifier = modifier,
+                    )
+                } else {
+                    MissionScreen(
+                        grant = s.grant,
+                        expired = s.expired,
+                        onEndMission = viewModel::endMission,
+                        modifier = modifier,
+                        sync = s.sync,
+                        onSignInToUpload = viewModel::signInToUpload,
+                    )
+                }
+                // OSP-76 step 5: Rescuer Mode and PII locked after 403 DEVICE_REVOKED / ACCOUNT_DISABLED.
+                is AuthUiState.Locked -> LockedScreen(
+                    reason = s.reason,
+                    pendingUploads = s.pendingUploads,
+                    onSignIn = viewModel::leaveLock,
                     modifier = modifier,
                 )
-            } else {
-                MissionScreen(
-                    grant = s.grant,
-                    expired = s.expired,
-                    onEndMission = viewModel::endMission,
+                else -> LoginScreen(
+                    state = s,
+                    form = form,
+                    onEmailChange = viewModel::onEmailChange,
+                    onPasswordChange = viewModel::onPasswordChange,
+                    onSubmit = viewModel::submit,
                     modifier = modifier,
-                    sync = s.sync,
-                    onSignInToUpload = viewModel::signInToUpload,
+                    onChangeMode = onChangeMode,
                 )
             }
-            // OSP-76 step 5: Rescuer Mode and PII locked after 403 DEVICE_REVOKED / ACCOUNT_DISABLED.
-            is AuthUiState.Locked -> LockedScreen(
-                reason = s.reason,
-                pendingUploads = s.pendingUploads,
-                onSignIn = viewModel::leaveLock,
-                modifier = modifier,
-            )
-            else -> LoginScreen(
-                state = s,
-                form = form,
-                onEmailChange = viewModel::onEmailChange,
-                onPasswordChange = viewModel::onPasswordChange,
-                onSubmit = viewModel::submit,
-                modifier = modifier,
-                onChangeMode = onChangeMode,
-            )
         }
     }
+}
+
+/** Kurtarıcı akışında gösterilen ekran türleri (geçiş anahtarı). */
+private enum class RescuerScreen { BUSY, GATE, MISSION, LOCKED, LOGIN }
+
+private fun rescuerScreenKind(state: AuthUiState, locked: Boolean): RescuerScreen = when (state) {
+    AuthUiState.Bootstrapping, AuthUiState.LoggingOut -> RescuerScreen.BUSY
+    is AuthUiState.MissionActive -> if (locked) RescuerScreen.GATE else RescuerScreen.MISSION
+    is AuthUiState.Locked -> RescuerScreen.LOCKED
+    else -> RescuerScreen.LOGIN
+}
+
+/** Derinlik: giriş < yükleme < kilit/görev. Görev/kilit ekranına ileri, çıkışta geri yönde kayar. */
+private fun rescuerRank(screen: RescuerScreen): Int = when (screen) {
+    RescuerScreen.LOGIN -> 0
+    RescuerScreen.BUSY -> 1
+    RescuerScreen.GATE, RescuerScreen.MISSION, RescuerScreen.LOCKED -> 2
 }
 
 @Composable
@@ -86,6 +113,5 @@ private fun Busy(text: Int, modifier: Modifier) {
     ) {
         CircularProgressIndicator()
         Text(stringResource(text))
-        SupplementaryDisclaimer(modifier = Modifier.fillMaxWidth())
     }
 }

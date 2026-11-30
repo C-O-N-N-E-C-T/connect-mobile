@@ -8,6 +8,15 @@
     <string name="victim_home_placeholder">Profil, hazırlık listesi ve SOS ekranları buraya eklenecek.</string>
     <string name="victim_sos_state">SOS durumu: %1$s</string>
     <string name="victim_change_mode_blocked">Mod değiştirmek için önce SOS\'u durdurun ve nöbeti kapatın.</string>
+    <!-- OSP-92 (#7): tek dokunuşlu manuel SOS. -->
+    <string name="victim_manual_sos">SOS</string>
+    <string name="victim_manual_sos_desc">Hemen SOS gönder. 3 saniye basılı tutun.</string>
+    <string name="victim_hold_hint">Uyarı göndermek için SOS düğmesini 3 saniye basılı tutun.</string>
+    <!-- OSP-107: mod değiştirme engeli, duruma göre ayrı açıklama. -->
+    <string name="victim_blocked_standby">Nöbet açık. Mod değiştirmek için nöbeti kapatın.</string>
+    <string name="victim_blocked_active">SOS aktif. Mod değiştirmek için SOS\'u durdurun.</string>
+    <!-- OSP-101: Victim ekranının rol logosu metni. -->
+    <string name="victim_logo_text">AFETZEDE</string>
 
     <string name="sos_state_off">Kapalı</string>
     <string name="sos_state_standby">Nöbette</string>
@@ -15,6 +24,31 @@
     <string name="sos_state_countdown_notification">Geri sayım (deprem uyarısı alındı)</string>
     <string name="sos_state_active">SOS aktif</string>
 
-    <!-- #7: gerçek ekran yapılana kadar tam ekran uyarının yer tutucusu. -->
-    <string name="sos_alert_placeholder">İyi misiniz?</string>
+    <!-- OSP-92 (#7): "İyi misiniz?" geri sayım ekranı. -->
+    <string name="sos_prompt_title">İyi misiniz?</string>
+    <string name="sos_prompt_countdown">Kalan süre: %1$s</string>
+    <string name="sos_prompt_im_ok">İyiyim</string>
+    <string name="sos_prompt_need_help">Yardım lazım</string>
+
+    <!-- OSP-92 (#7): aktif SOS ekranı. -->
+    <string name="sos_active_title">SOS aktif</string>
+    <string name="sos_active_elapsed">Geçen süre: %1$s</string>
+    <string name="sos_active_error">Yayın başlatılamadı. Bluetooth\'u kontrol edip tekrar deneyin.</string>
+    <string name="sos_active_stop_hint">SOS\'u durdurmak için düğmeyi 3 saniye basılı tutun.</string>
+    <string name="sos_active_stop_button">SOS\'u durdurmak için basılı tutun</string>
+    <string name="sos_active_stop_desc">SOS\'u durdur. Onaylamak için 3 saniye basılı tutun.</string>
+    <!-- OSP-105: aktif SOS ekranı yeni düzen metinleri. -->
+    <string name="sos_active_banner">SOS AKTİF</string>
+    <string name="sos_active_elapsed_label">Geçen süre</string>
+    <string name="sos_active_broadcast_label">Bluetooth yayını</string>
+    <string name="sos_active_broadcast_on">Açık</string>
+    <string name="sos_active_broadcast_off">Başlatılamadı</string>
+    <string name="sos_hold_idle">SOS\'u durdurmak için basılı tutun</string>
+    <string name="sos_hold_progress">Bırakma, devam et…</string>
+    <string name="sos_hold_done">Durduruluyor…</string>
+
+    <!-- OSP-92 (#7): kilit ekranı bildirim yedeği. -->
+    <string name="sos_alert_channel_name">SOS uyarıları</string>
+    <string name="sos_alert_notification_title">İyi misiniz?</string>
+    <string name="sos_alert_notification_text">Durumunuzu kurtarıcılara bildirmek için CONNECT\'i açın.</string>
 </resources>

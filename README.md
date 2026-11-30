@@ -10,7 +10,15 @@ Android app of **CONNECT**, an offline-first search-and-rescue system for earthq
 ## English
 
 ### What the app does so far (Jira OSP-74)
-Only the **Field Rescuer pre-deployment login** exists so far.
+Two modes exist so far: **Victim** (SOS screens, no login) and **Field Rescuer** (pre-deployment login).
+
+#### Launch flow: why mode selection is always first
+The app always starts on the mode selection screen. The chosen mode is **not stored** at all: no preference file, no restore on launch. Reasons:
+- **Safety:** a victim must reach SOS in one step, and no stored state should decide the screen. A shared phone must not open the rescuer login by accident.
+- **Predictability:** the first screen is always the same, so the user always sees both roles and the disclaimer.
+- **Exception:** if an SOS is active when the app starts, Victim mode opens directly, so an active SOS is never hidden behind another screen.
+
+#### Field Rescuer login
 
 1. The rescuer signs in with e-mail and password through Supabase Auth (supabase-kt).
 2. The app calls `POST /api/v1/auth/session` on connect-backend with a random **install device ID**.
@@ -121,7 +129,8 @@ app/src/main/java/com/connect/mobile/
   data/supabase/                           Supabase Auth gateway (sign-in, sign-out, local clear), AutoRefreshController
   auth/                                    LoginUseCase, LogoutUseCase, SessionBootstrap, AuthError
   ui/                                      RescuerAuthViewModel (state machine), login + mission screens,
-                                           common/SupplementaryDisclaimer (reusable by all modes)
+                                           mode/ (mode selection), victim/ + sos/ (Victim home, SOS UI),
+                                           common/SupplementaryDisclaimer (mode selection screen only)
 app/src/debug/     FakeAuthBackend + debug AuthBackendFactory     (not in release)
 app/src/release/   release AuthBackendFactory (always the real backend)
 app/src/test/      JVM unit tests        app/src/testDebug/  fake backend tests
@@ -140,7 +149,15 @@ app/src/main/res/xml/network_security_config.xml   cleartextTrafficPermitted="fa
 ## Türkçe
 
 ### Uygulamanın şu anki kapsamı (Jira OSP-74)
-Şimdilik yalnızca **Saha Kurtarıcısı göreve çıkış öncesi girişi** var.
+Şimdilik iki mod var: **Afetzede** (SOS ekranları, giriş gerekmez) ve **Saha Kurtarıcısı** (göreve çıkış öncesi giriş).
+
+#### Açılış akışı: neden mod seçimi hep ilk ekran
+Uygulama her zaman mod seçim ekranıyla açılır. Seçilen mod hiçbir yerde saklanmaz: ne tercih dosyası vardır ne de açılışta geri yükleme. Nedenleri:
+- **Güvenlik:** Afetzede, SOS'a tek adımda ulaşabilmelidir. Kayıtlı bir durum ekranı belirlememeli. Ortak kullanılan bir telefonda Kurtarıcı girişi yanlışlıkla açılmamalı.
+- **Öngörülebilirlik:** İlk ekran her zaman aynıdır, kullanıcı her zaman iki rolü ve uyarıyı görür.
+- **İstisna:** Uygulama açılırken aktif bir SOS varsa Afetzede modu doğrudan açılır, aktif SOS başka bir ekranın arkasında kalmaz.
+
+#### Saha Kurtarıcısı girişi
 
 1. Kurtarıcı, Supabase Auth (supabase-kt) üzerinden e-posta ve parolayla giriş yapar.
 2. Uygulama, rastgele bir **kurulum cihaz kimliğiyle** connect-backend'deki
@@ -257,7 +274,8 @@ app/src/main/java/com/connect/mobile/
   data/supabase/                           Supabase Auth geçidi (giriş, çıkış, yerel temizlik), AutoRefreshController
   auth/                                    LoginUseCase, LogoutUseCase, SessionBootstrap, AuthError
   ui/                                      RescuerAuthViewModel (durum makinesi), giriş + görev ekranları,
-                                           common/SupplementaryDisclaimer (tüm modlarda kullanılabilir)
+                                           mode/ (mod seçimi), victim/ + sos/ (Afetzede ana ekranı, SOS arayüzü),
+                                           common/SupplementaryDisclaimer (yalnızca mod seçim ekranında)
 app/src/debug/     FakeAuthBackend + debug AuthBackendFactory     (release'de yok)
 app/src/release/   release AuthBackendFactory (her zaman gerçek backend)
 app/src/test/      JVM birim testleri    app/src/testDebug/  sahte backend testleri

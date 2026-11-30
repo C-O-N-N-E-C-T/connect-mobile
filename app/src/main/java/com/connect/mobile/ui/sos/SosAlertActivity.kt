@@ -1,43 +1,58 @@
 package com.connect.mobile.ui.sos
 
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import com.connect.mobile.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.connect.mobile.ConnectApplication
+import com.connect.mobile.sos.SosState
 import com.connect.mobile.ui.theme.ConnectTheme
 
 /**
- * OSP-84 (#1, K7): kilit ekranı üstünde açılan tam ekran "İyiyim / Yardım Lazım" uyarısının yer tutucusu.
- * Manifestte showWhenLocked + turnScreenOn ile tanımlıdır; #4 servisi full-screen intent ile açacak.
- *
- * TODO(#7): Cansu — geri sayımı SosController.state'ten gösteren, ImOk / NeedHelp gönderen ≥48 dp,
- * TalkBack etiketli ekran; USE_FULL_SCREEN_INTENT yoksa yüksek öncelikli bildirim yedeği.
- * Bu PR'da hiçbir yerden açılmaz.
- *
- * TODO(#7): manifestteki android:showWhenLocked / android:turnScreenOn öznitelikleri yalnızca API 27+'da
- * çalışır; minSdk 26 olduğu için API 26'da onCreate içinde pencere bayrakları
- * (WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED ve FLAG_TURN_SCREEN_ON) eklenmeli, API 27+'da ise
- * setShowWhenLocked(true) / setTurnScreenOn(true) ya da manifest öznitelikleri yeterli.
+ * OSP-84 (K7) / OSP-92 (#7): kilit ekranı üstünde açılan tam ekran "İyi misiniz?" uyarısı.
+ * #4 nöbetçi servisi bu aktiviteyi tam ekran intent ile açar ([SosAlertNotifier]); aktivite durumu
+ * [SosViewModel] üzerinden izler ve SOS Off/Standby'a dönünce kapanır.
  */
 class SosAlertActivity : ComponentActivity() {
+
+    private val viewModel: SosViewModel by viewModels {
+        viewModelFactory {
+            initializer { (application as ConnectApplication).container.newSosViewModel() }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Manifest öznitelikleri API 27+'da çalışır; minSdk 26 için pencere bayrakları gerekir.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+            )
+        }
         setContent {
             ConnectTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Text(stringResource(R.string.sos_alert_placeholder), style = MaterialTheme.typography.headlineSmall)
-                    }
+                val sosState by viewModel.state.collectAsStateWithLifecycle()
+                // Geri sayım ya da aktif SOS yokken bu ekranın açık kalmasının anlamı yok.
+                LaunchedEffect(sosState) {
+                    if (sosState == SosState.Off || sosState == SosState.Standby) finish()
+                }
+                Scaffold { padding ->
+                    VictimSosRoute(
+                        viewModel = viewModel,
+                        onChangeMode = {},
+                        modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+                    )
                 }
             }
         }
