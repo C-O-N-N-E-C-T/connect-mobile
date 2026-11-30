@@ -54,6 +54,8 @@ fun VictimHomeScreen(
     modifier: Modifier = Modifier,
     // Yalnızca debug derlemesinde dolu (geri sayım tetikleyicisi); release'te boş.
     debugTrigger: @Composable () -> Unit = {},
+    // OSP-86 (#3): nöbet düğmeleri; mod değiştirme engel metninin hemen üstünde çizilir.
+    standbyControls: @Composable () -> Unit = {},
 ) {
     val canChangeMode = sosState is SosState.Off
     val scope = rememberCoroutineScope()
@@ -114,6 +116,7 @@ fun VictimHomeScreen(
                     textAlign = TextAlign.Center,
                 )
 
+                standbyControls()
                 if (!canChangeMode) {
                     Text(
                         text = stringResource(

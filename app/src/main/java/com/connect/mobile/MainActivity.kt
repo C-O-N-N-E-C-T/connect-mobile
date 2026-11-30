@@ -16,9 +16,10 @@ import com.connect.mobile.ui.AppModeViewModel
 import com.connect.mobile.ui.AppRoot
 import com.connect.mobile.ui.RescuerAuthRoute
 import com.connect.mobile.ui.RescuerAuthViewModel
+import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
-import com.connect.mobile.ui.sos.VictimSosRoute
 import com.connect.mobile.ui.theme.ConnectTheme
+import com.connect.mobile.ui.victim.VictimRoute
 
 /** OSP-73: BiometricPrompt yalnızca FragmentActivity üzerinde çalışır (ComponentActivity'nin alt sınıfı). */
 class MainActivity : FragmentActivity() {
@@ -50,9 +51,14 @@ class MainActivity : FragmentActivity() {
                         val sosViewModel: SosViewModel = viewModel(
                             factory = viewModelFactory { initializer { container.newSosViewModel() } },
                         )
+                        // OSP-86 (#3): hazırlık listesi ve nöbet başlat/durdur kapısı (yalnızca Afetzede dalında oluşur).
+                        val readinessViewModel: ReadinessViewModel = viewModel(
+                            factory = viewModelFactory { initializer { container.newReadinessViewModel() } },
+                        )
                         Scaffold { padding ->
-                            VictimSosRoute(
-                                viewModel = sosViewModel,
+                            VictimRoute(
+                                sosViewModel = sosViewModel,
+                                readinessViewModel = readinessViewModel,
                                 onChangeMode = { onChangeMode() },
                                 modifier = Modifier.padding(padding).consumeWindowInsets(padding),
                             )
