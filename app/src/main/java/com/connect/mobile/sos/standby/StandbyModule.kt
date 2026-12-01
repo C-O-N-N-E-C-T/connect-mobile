@@ -2,6 +2,7 @@ package com.connect.mobile.sos.standby
 
 import android.app.Application
 import android.content.Context
+import android.os.PowerManager
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.connect.mobile.auth.grant.MonotonicClock
 import com.connect.mobile.readiness.ReadinessProbe
@@ -56,11 +57,18 @@ object StandbyModule {
             broadcaster = LoggingSosBroadcaster(log, monotonicClock),
             selfCheck = WorkManagerSelfCheckScheduler(appContext),
             log = log,
-            batteryExemptNow = { readinessProbe.snapshot().ignoringBatteryOptimizations },
+            // Review N3: tam hazırlık okuması yerine tek PowerManager çağrısı; okunamazsa probe'a düşülür.
+            batteryExemptNow = { batteryExempt(appContext) ?: readinessProbe.snapshot().ignoringBatteryOptimizations },
             healthAlerts = NotificationHealthAlerts(StandbyNotifications(appContext)),
         )
         // Review M2: ekran ön plana gelince servis yoksa yeniden başlatılır (applicationContext = Application).
         (appContext as? Application)?.registerActivityLifecycleCallbacks(AppForegroundCallbacks(controller))
         return controller
+    }
+
+    private fun batteryExempt(context: Context): Boolean? = try {
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
+    } catch (e: RuntimeException) {
+        null
     }
 }
