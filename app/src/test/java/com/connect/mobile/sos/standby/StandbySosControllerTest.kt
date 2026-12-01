@@ -300,4 +300,74 @@ class StandbySosControllerTest {
         runCurrent()
         assertEquals(2, rig.calls.list.count { it == "alerts.standbyEnded" })
     }
+
+    /** Review M2 (1): servis yeniden başlayınca D8'in PERMISSION_MISSING'i kalkar (kalıcı yazma yok). */
+    @Test fun hostStartedClearsPermissionMissingInSosActive() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        assertEquals(AdvertisingError.PERMISSION_MISSING, (rig.controller.state.value as SosState.SosActive).advertisingError)
+        val writes = rig.store.writes.size
+        rig.controller.onHostStarted()
+        runCurrent()
+        assertNull((rig.controller.state.value as SosState.SosActive).advertisingError)
+        assertEquals(writes, rig.store.writes.size)
+        // Başka hata (ör. #9 BLUETOOTH_OFF) servis başlamasıyla silinmez.
+        step(rig, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF))
+        rig.controller.onHostStarted()
+        runCurrent()
+        assertEquals(AdvertisingError.BLUETOOTH_OFF, (rig.controller.state.value as SosState.SosActive).advertisingError)
+    }
+
+    /** Review M2 (2): ekran ön plana gelince, durum Off değilse ve servis yoksa servis yeniden istenir. */
+    @Test fun appForegroundReEnsuresHostOnlyWhenNeeded() = runTest {
+        val rig = Rig(this)
+        rig.controller.onAppForeground()
+        runCurrent()
+        assertFalse("Off: dokunma", "host.ensure" in rig.calls.list)
+        step(rig, SosEvent.StartStandby)
+        rig.calls.clear()
+        rig.controller.onAppForeground()
+        runCurrent()
+        assertTrue("çalışıyor: dokunma", rig.calls.list.isEmpty())
+        rig.host.running = false
+        rig.controller.onAppForeground()
+        runCurrent()
+        assertEquals(listOf("host.ensure"), rig.calls.list)
+    }
+
+    @Test fun appForegroundRecoversSosActiveAfterD8() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("x")
+        step(rig, SosEvent.ManualSos)
+        rig.host.result = HostStart.Started
+        rig.host.running = true // ön planda başlatma: servis çalışıyor bulunur
+        rig.controller.onAppForeground()
+        runCurrent()
+        // Servis çalışıyor görünüyorsa ensure yapılmaz; servis onHostStarted'ı bildirir.
+        rig.controller.onHostStarted()
+        runCurrent()
+        assertNull((rig.controller.state.value as SosState.SosActive).advertisingError)
+    }
+
+    /** Review L5: öz denetimin yeniden başlatması tek yazar üzerinden; başarısızlıkta D8 uygulanır. */
+    @Test fun ensureHostAppliesD8OnFailureAndNothingInOff() = runTest {
+        val rig = Rig(this)
+        assertNull(rig.controller.ensureHost())
+        step(rig, SosEvent.StartStandby)
+        rig.host.running = false
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        assertEquals(HostStart.NotAllowed("ForegroundServiceStartNotAllowedException"), rig.controller.ensureHost())
+        assertEquals(SosState.Off, rig.controller.state.value)
+        assertTrue("alerts.hostFailed" in rig.calls.list)
+    }
+
+    @Test fun ensureHostOnRunningServiceClearsPermissionMissing() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("x")
+        step(rig, SosEvent.ManualSos)
+        rig.host.result = HostStart.Started
+        assertEquals(HostStart.Started, rig.controller.ensureHost())
+        assertNull((rig.controller.state.value as SosState.SosActive).advertisingError)
+    }
 }

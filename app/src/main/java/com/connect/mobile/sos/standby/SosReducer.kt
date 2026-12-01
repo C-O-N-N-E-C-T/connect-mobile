@@ -106,6 +106,19 @@ object SosReducer {
         )
     }
 
+    /**
+     * Review M2: servis yeniden ön plana geçti. D8'in SosActive'e koyduğu `PERMISSION_MISSING` kalkar
+     * (yayın hatası kalıcı tutulmaz: persist yok). Diğer durumlarda etkisiz.
+     */
+    fun hostStarted(m: SosMachine): Transition {
+        val s = m.state
+        return if (s is SosState.SosActive && s.advertisingError == AdvertisingError.PERMISSION_MISSING) {
+            Transition(m.copy(state = s.copy(advertisingError = null)), emptyList(), persist = false, ignored = false)
+        } else {
+            Transition(m, emptyList(), persist = false, ignored = true)
+        }
+    }
+
     private fun startStandby(m: SosMachine, e: SosEvent): Transition = when (m.state) {
         SosState.Off -> changed(
             SosMachine(SosState.Standby, standbyEnabled = true),

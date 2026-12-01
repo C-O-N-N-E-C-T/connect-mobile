@@ -1,5 +1,6 @@
 package com.connect.mobile.sos.standby
 
+import android.app.Application
 import android.content.Context
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.connect.mobile.auth.grant.MonotonicClock
@@ -7,6 +8,7 @@ import com.connect.mobile.readiness.ReadinessProbe
 import com.connect.mobile.readiness.StandbyReadiness
 import com.connect.mobile.sos.broadcast.LoggingSosBroadcaster
 import com.connect.mobile.sos.standby.system.AndroidCountdownWakeLock
+import com.connect.mobile.sos.standby.system.AppForegroundCallbacks
 import com.connect.mobile.sos.standby.system.AndroidStandbyHost
 import com.connect.mobile.sos.standby.system.DataStoreSosStateStore
 import com.connect.mobile.sos.standby.system.NotificationHealthAlerts
@@ -41,7 +43,7 @@ object StandbyModule {
     ): StandbySosController {
         val appContext = context.applicationContext
         val store = DataStoreSosStateStore(produceFile = { appContext.preferencesDataStoreFile(DataStoreSosStateStore.FILE_NAME) })
-        return StandbySosController(
+        val controller = StandbySosController(
             // Tek yazar: aktör ve zamanlayıcı aynı tek iş parçacıklı görünümde sırayla çalışır (§3.3).
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
             store = store,
@@ -57,5 +59,8 @@ object StandbyModule {
             batteryExemptNow = { readinessProbe.snapshot().ignoringBatteryOptimizations },
             healthAlerts = NotificationHealthAlerts(StandbyNotifications(appContext)),
         )
+        // Review M2: ekran ön plana gelince servis yoksa yeniden başlatılır (applicationContext = Application).
+        (appContext as? Application)?.registerActivityLifecycleCallbacks(AppForegroundCallbacks(controller))
+        return controller
     }
 }

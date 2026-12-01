@@ -60,6 +60,8 @@ class StandbySosController(
         data class Event(val event: SosEvent) : Command
         data class Expire(val deadlineElapsedMs: Long) : Command
         data object HostStarted : Command
+        data object AppForeground : Command
+        data class EnsureHost(val done: CompletableDeferred<HostStart?>) : Command
         data class HostFailed(val result: HostStart) : Command
         data class Barrier(val done: CompletableDeferred<Unit>) : Command
     }
@@ -107,6 +109,24 @@ class StandbySosController(
         commands.trySend(Command.HostFailed(result))
     }
 
+    /**
+     * Review M2: uygulamanın bir ekranı ön plana geldi. Durum Off değilse ve servis çalışmıyorsa servis
+     * yeniden başlatılır (ön plandayken arka plan başlatma yasağı yoktur); başarısızsa D8.
+     */
+    fun onAppForeground() {
+        commands.trySend(Command.AppForeground)
+    }
+
+    /**
+     * Review L5: öz denetimin tek yeniden başlatma denemesi, tek yazar üzerinden. Başarısızlıkta D8 uygulanır,
+     * çalışan servis bulunursa `PERMISSION_MISSING` kalkar. Durum Off ise hiçbir şey yapmaz ve null döner.
+     */
+    suspend fun ensureHost(): HostStart? {
+        val done = CompletableDeferred<HostStart?>()
+        commands.send(Command.EnsureHost(done))
+        return done.await()
+    }
+
     /** Öz denetim girdisi (D13); bloklayan okuma yapar, ana iş parçacığında çağrılmamalı. */
     fun selfCheckInput(probe: ReadinessProbe): SelfCheckInput {
         val facts = probe.snapshot()
@@ -135,7 +155,13 @@ class StandbySosController(
                 if (!t.ignored) log.debug("AC01 expire=${clock.elapsedRealtimeMillis()}")
                 applyTransition(t, "Expire")
             }
-            Command.HostStarted -> log.debug("sos host started in ${machine.state.kind()}")
+            Command.HostStarted -> {
+                log.debug("sos host started in ${machine.state.kind()}")
+                hostStarted()
+            }
+            Command.AppForeground ->
+                if (machine.state != SosState.Off && !host.isRunning()) ensureHostNow()
+            is Command.EnsureHost -> command.done.complete(ensureHostNow())
             is Command.HostFailed -> hostFailed(command.result)
             is Command.Barrier -> command.done.complete(Unit)
         }
@@ -200,6 +226,30 @@ class StandbySosController(
         applyTransition(t, HOST_FAILED)
         // Review N4: Off'ta (ör. kullanıcı nöbeti kapattıktan sonra gelen sticky yeniden başlatma) uyarı yok.
         notifyAlerts { healthAlerts.hostFailed(result) }
+    }
+
+    private suspend fun hostStarted() {
+        val t = SosReducer.hostStarted(machine)
+        if (!t.ignored) applyTransition(t, "HostStarted")
+    }
+
+    /** Off değilse servisi başlatır (D8 başarısızlıkta). Zaten çalışan servis bulunursa M2 hatası kalkar. */
+    private suspend fun ensureHostNow(): HostStart? {
+        if (machine.state == SosState.Off) return null
+        val result = try {
+            host.ensureRunning()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            HostStart.NotAllowed(e.javaClass.simpleName)
+        }
+        if (result !is HostStart.Started) {
+            hostFailed(result)
+        } else if (host.isRunning()) {
+            // Yeni başlatmada onHostStarted servisten gelir; çalışan serviste o çağrı gelmez.
+            hostStarted()
+        }
+        return result
     }
 
     private fun notifyAlerts(block: () -> Unit) {
