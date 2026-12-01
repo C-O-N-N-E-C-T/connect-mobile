@@ -41,6 +41,9 @@ sealed interface SosEvent {
      */
     data object ProfileChanged : SosEvent
 
+    /** 5-min heartbeat: seq+1 in SosActive only, ignored elsewhere. Sender: #9. */
+    data object Heartbeat : SosEvent
+
     /** Geri sayım doldu: Countdown → SosActive. Gönderen: #4'ün kendi zamanlayıcısı. */
     data object CountdownExpired : SosEvent
 

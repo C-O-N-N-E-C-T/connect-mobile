@@ -8,9 +8,10 @@ import com.connect.mobile.util.AppLogger
 /**
  * OSP-85: WorkManager otomatik başlatılmaz (manifestte WorkManagerInitializer kaldırıldı); ilk
  * `WorkManager.getInstance()` çağrısında bu sınıfın [workManagerConfiguration]'ı ile isteğe bağlı başlar.
- * Uygulama getInstance'ı yalnızca günlük temizlik işini planlarken çağırır; bu da yalnızca şifreli DB
- * dosyası varken (açılış bakımı) veya DB ilk kez oluşturulduğunda olur. Yani DB'si hiç oluşmamış cihazda
- * (ör. yalnızca Afetzede modu) WorkManager ve onun şifresiz iç DB'si hiç açılmaz. Planlanmış iş varsa
+ * Uygulama getInstance'ı günlük temizlik işini planlarken (yalnızca şifreli DB dosyası varken ya da DB ilk
+ * kez oluşturulduğunda) ve OSP-87 (#4, D14) nöbet öz denetimini planlarken (nöbet ya da SOS başlayınca)
+ * çağırır. Bu yüzden yalnızca Afetzede modunda kullanılan cihazda da WorkManager ve onun şifresiz iç DB'si
+ * açılır; öz denetim işinin girdi verisi (input Data) yoktur. Planlanmış iş varsa
  * sistem işi çalıştırırken WorkManager'ı kendisi başlatır. İşçi bağımlılıklarını kendi fabrikamızdan alır.
  */
 class ConnectApplication : Application(), Configuration.Provider {
