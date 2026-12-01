@@ -149,7 +149,10 @@ class StandbySosControllerTest {
         // D8, etki listesi bittikten sonra uygulanır: planlanan öz denetim iptal edilir.
         val tail = rig.calls.list.dropWhile { it != "host.ensure" }
         assertEquals(
-            listOf("host.ensure", "alert.channel", "selfcheck.schedule", "write:OFF", "host.stop", "selfcheck.cancel"),
+            listOf(
+                "host.ensure", "alert.channel", "selfcheck.schedule",
+                "write:OFF", "host.stop", "selfcheck.cancel", "alerts.hostFailed",
+            ),
             tail,
         )
 
@@ -255,5 +258,46 @@ class StandbySosControllerTest {
         val rig = Rig(this, record = Records.standby())
         rig.controller.awaitIdle()
         assertEquals(listOf("host.ensure", "alert.channel", "selfcheck.schedule"), rig.calls.list)
+    }
+
+    /** Review N4: Off'ta servis başlatma hatası uyarı göstermez (sticky yeniden başlatma, nöbet kapalı). */
+    @Test fun hostFailureInOffShowsNoAlert() = runTest {
+        val rig = Rig(this)
+        rig.controller.onHostStartFailed(HostStart.Blocked(setOf(ReadinessItemId.BLUETOOTH_PERMISSIONS)))
+        runCurrent()
+        assertEquals(SosState.Off, rig.controller.state.value)
+        assertFalse("alerts.hostFailed" in rig.calls.list)
+    }
+
+    /** Review N4 + H1: D2 geç okuması bitmeden gelen hata, geri yüklenen Standby'a uygulanır ve uyarır. */
+    @Test fun hostFailureDuringLateRestoreAppliesToRestoredState() = runTest {
+        val rig = Rig(this, record = Records.standby(), timeOutFirstRead = true)
+        rig.controller.onHostStartFailed(HostStart.NotAllowed("x"))
+        runCurrent()
+        assertEquals(SosState.Off, rig.controller.state.value)
+        assertTrue("alerts.hostFailed" in rig.calls.list)
+    }
+
+    /** Review H1: servis "Off mu?" kararını awaitIdle sonrası verir; geç okuma o zamana yüklenmiştir. */
+    @Test fun awaitIdleReturnsAfterLateRestore() = runTest {
+        val rig = Rig(this, record = Records.standby(), timeOutFirstRead = true)
+        assertEquals(SosState.Off, rig.controller.state.value)
+        rig.controller.awaitIdle()
+        assertEquals(SosState.Standby, rig.controller.state.value)
+    }
+
+    /** Review N6: kullanıcı nöbeti/SOS'u kapatınca uyarı nedenleri temizlenir; D8'de değil. */
+    @Test fun userStopEndsStandbyAlertsButHostFailureDoesNot() = runTest {
+        val rig = Rig(this)
+        step(rig, SosEvent.StartStandby)
+        step(rig, SosEvent.StopStandby)
+        assertEquals(1, rig.calls.list.count { it == "alerts.standbyEnded" })
+        step(rig, SosEvent.ManualSos)
+        step(rig, SosEvent.StopSos)
+        assertEquals(2, rig.calls.list.count { it == "alerts.standbyEnded" })
+        step(rig, SosEvent.StartStandby)
+        rig.controller.onHostStartFailed(HostStart.NotAllowed("x"))
+        runCurrent()
+        assertEquals(2, rig.calls.list.count { it == "alerts.standbyEnded" })
     }
 }

@@ -9,7 +9,9 @@ import com.connect.mobile.sos.broadcast.LoggingSosBroadcaster
 import com.connect.mobile.sos.standby.system.AndroidCountdownWakeLock
 import com.connect.mobile.sos.standby.system.AndroidStandbyHost
 import com.connect.mobile.sos.standby.system.DataStoreSosStateStore
+import com.connect.mobile.sos.standby.system.NotificationHealthAlerts
 import com.connect.mobile.sos.standby.system.NotifierCountdownAlert
+import com.connect.mobile.sos.standby.system.StandbyNotifications
 import com.connect.mobile.sos.standby.system.WorkManagerSelfCheckScheduler
 import com.connect.mobile.ui.sos.SosAlertNotifier
 import com.connect.mobile.util.AppLogger
@@ -53,6 +55,7 @@ object StandbyModule {
             selfCheck = WorkManagerSelfCheckScheduler(appContext),
             log = log,
             batteryExemptNow = { readinessProbe.snapshot().ignoringBatteryOptimizations },
+            healthAlerts = NotificationHealthAlerts(StandbyNotifications(appContext)),
         )
     }
 }

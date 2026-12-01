@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import com.connect.mobile.MainActivity
 import com.connect.mobile.R
 import com.connect.mobile.sos.SosState
+import com.connect.mobile.sos.standby.HealthAlertAction
 import com.connect.mobile.sos.standby.SelfCheckReason
 
 /**
@@ -55,7 +56,9 @@ class StandbyNotifications(context: Context) {
         val (title, text) = when (state) {
             is SosState.Countdown -> R.string.standby_fgs_title_countdown to R.string.standby_fgs_text_countdown
             is SosState.SosActive -> R.string.standby_fgs_title_active to R.string.standby_fgs_text_active
-            SosState.Off, SosState.Standby -> R.string.standby_fgs_title_standby to R.string.standby_fgs_text_standby
+            SosState.Standby -> R.string.standby_fgs_title_standby to R.string.standby_fgs_text_standby
+            // Review N4: Off'ta (geri yükleme bitmeden ya da hemen durmadan önce) "nöbet açık" yazılmaz.
+            SosState.Off -> R.string.standby_fgs_title_checking to R.string.standby_fgs_text_checking
         }
         return NotificationCompat.Builder(context, SERVICE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
@@ -97,6 +100,15 @@ class StandbyNotifications(context: Context) {
 
     fun clearHealthAlert() {
         manager.cancel(HEALTH_NOTIFICATION_ID)
+    }
+
+    /** Saf kuralların ([com.connect.mobile.sos.standby.SelfCheckRules]) kararını uygular. */
+    fun apply(action: HealthAlertAction) {
+        when (action) {
+            is HealthAlertAction.Post -> showHealthAlert(action.reasons)
+            HealthAlertAction.Clear -> clearHealthAlert()
+            HealthAlertAction.Keep -> Unit
+        }
     }
 
     /** Şu an gösterilen uyarının nedenleri; uyarı yoksa (ya da kullanıcı kapattıysa) null. */

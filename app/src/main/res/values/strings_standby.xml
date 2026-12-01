@@ -6,7 +6,9 @@
     <string name="standby_health_channel_name">Standby problems</string>
     <string name="standby_health_channel_description">Warns when standby stops or a required setting is turned off.</string>
     <string name="standby_fgs_title_standby">CONNECT standby is on</string>
-    <string name="standby_fgs_text_standby">Waiting to detect an earthquake. Tap to open.</string>
+    <string name="standby_fgs_text_standby">Standby is active. Tap to open.</string>
+    <string name="standby_fgs_title_checking">CONNECT</string>
+    <string name="standby_fgs_text_checking">Checking standby status.</string>
     <string name="standby_fgs_title_countdown">SOS countdown running</string>
     <string name="standby_fgs_text_countdown">Open CONNECT and tell whether you are OK.</string>
     <string name="standby_fgs_title_active">SOS active</string>

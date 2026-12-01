@@ -67,6 +67,25 @@ interface SosBroadcaster {
     fun stop()
 }
 
+/**
+ * D8/D13: tek `standby_health` uyarısı (Android tarafı bildirimi gösterir). Denetleyici çağırır; böylece
+ * uyarı yalnızca Off olmayan bir durum servisini kaybettiğinde gösterilir (review N4).
+ */
+interface HealthAlerts {
+    /** D8 uygulandı: nöbet/SOS servisi başlatılamadı. Gösterilen diğer nedenler korunur. */
+    fun hostFailed(result: HostStart)
+
+    /** Kullanıcı nöbeti/SOS'u kapattı: artık geçerli olmayan nedenler kaldırılır (review N6). */
+    fun standbyEnded()
+
+    companion object {
+        val NONE = object : HealthAlerts {
+            override fun hostFailed(result: HostStart) = Unit
+            override fun standbyEnded() = Unit
+        }
+    }
+}
+
 /** D13, D14: periyodik öz denetim işi. */
 interface SelfCheckScheduler {
     fun schedule()

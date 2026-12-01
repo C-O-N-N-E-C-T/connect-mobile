@@ -35,6 +35,8 @@ import java.util.Random
  * yayınlanır (geçici Off yok). Süre dolarsa önce Off, sonra geç gelen kayıt yayınlanır.
  *
  * @param batteryExemptNow D13 taban çizgisi: durum Off'tan çıkarken pil muafiyeti okunur ve kaydedilir.
+ * @param healthAlerts D8 uyarısı yalnızca Off olmayan durum servisini kaybettiğinde; kullanıcı nöbeti
+ *   kapatınca geçersiz nedenler kalkar.
  */
 class StandbySosController(
     private val scope: CoroutineScope,
@@ -50,6 +52,7 @@ class StandbySosController(
     private val log: AppLogger,
     private val random: Random = SecureRandom(),
     private val batteryExemptNow: () -> Boolean? = { null },
+    private val healthAlerts: HealthAlerts = HealthAlerts.NONE,
     firstReadTimeoutMs: Long = FIRST_READ_TIMEOUT_MS,
 ) : SosController {
 
@@ -149,6 +152,8 @@ class StandbySosController(
         _state.value = to
         if (!t.ignored && from.kind() != to.kind()) log.debug("sos $label: ${from.kind()} -> ${to.kind()}")
         runEffects(t.effects)
+        // Review N6: kullanıcı nöbeti/SOS'u kapattı (D8 değil): nöbetle ilgili uyarı nedenleri kalkar.
+        if (from != SosState.Off && to == SosState.Off && label != HOST_FAILED) notifyAlerts { healthAlerts.standbyEnded() }
     }
 
     private suspend fun applyRestore(t: Transition) {
@@ -191,7 +196,18 @@ class StandbySosController(
     private suspend fun hostFailed(result: HostStart) {
         val t = SosReducer.hostFailed(machine)
         log.debug("sos host start failed (${hostFailureKind(result)}) in ${machine.state.kind()}")
-        if (!t.ignored) applyTransition(t, "HostFailed")
+        if (t.ignored) return
+        applyTransition(t, HOST_FAILED)
+        // Review N4: Off'ta (ör. kullanıcı nöbeti kapattıktan sonra gelen sticky yeniden başlatma) uyarı yok.
+        notifyAlerts { healthAlerts.hostFailed(result) }
+    }
+
+    private fun notifyAlerts(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Exception) {
+            log.debug("sos health alert failed: ${e.javaClass.simpleName}")
+        }
     }
 
     private suspend fun runEffects(effects: List<SosEffect>) {
@@ -293,5 +309,7 @@ class StandbySosController(
 
         /** Zamanlayıcı elapsedRealtime'ı en çok bu aralıkla okur (§3.3). */
         const val TICK_MS = 1_000L
+
+        private const val HOST_FAILED = "HostFailed"
     }
 }

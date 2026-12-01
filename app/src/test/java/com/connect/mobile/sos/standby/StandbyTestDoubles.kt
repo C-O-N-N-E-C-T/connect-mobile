@@ -127,6 +127,16 @@ class FakeScheduler(private val calls: Calls) : SelfCheckScheduler {
     }
 }
 
+class FakeHealthAlerts(private val calls: Calls) : HealthAlerts {
+    override fun hostFailed(result: HostStart) {
+        calls += "alerts.hostFailed"
+    }
+
+    override fun standbyEnded() {
+        calls += "alerts.standbyEnded"
+    }
+}
+
 /** Gerçek denetleyici + sahteleri; [TestScope.backgroundScope] ve sanal saatle. */
 class Rig(
     scope: TestScope,
@@ -146,6 +156,7 @@ class Rig(
     val alert = FakeAlert(calls)
     val broadcaster = FakeBroadcaster(calls) { scope.testScheduler.currentTime }
     val scheduler = FakeScheduler(calls)
+    val alerts = FakeHealthAlerts(calls)
     val controller = StandbySosController(
         scope = scope.backgroundScope,
         store = store,
@@ -160,6 +171,7 @@ class Rig(
         log = AppLogger { logs += it },
         random = random,
         batteryExemptNow = { batteryExempt },
+        healthAlerts = alerts,
     )
 
     init {

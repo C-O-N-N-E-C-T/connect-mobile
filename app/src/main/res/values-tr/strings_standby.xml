@@ -6,7 +6,9 @@
     <string name="standby_health_channel_name">Nöbet sorunları</string>
     <string name="standby_health_channel_description">Nöbet durduğunda veya gerekli bir ayar kapatıldığında uyarır.</string>
     <string name="standby_fgs_title_standby">CONNECT nöbeti açık</string>
-    <string name="standby_fgs_text_standby">Deprem algılamak için bekliyor. Açmak için dokunun.</string>
+    <string name="standby_fgs_text_standby">Nöbet etkin. Açmak için dokunun.</string>
+    <string name="standby_fgs_title_checking">CONNECT</string>
+    <string name="standby_fgs_text_checking">Nöbet durumu denetleniyor.</string>
     <string name="standby_fgs_title_countdown">SOS geri sayımı sürüyor</string>
     <string name="standby_fgs_text_countdown">CONNECT\'i açın ve iyi olup olmadığınızı bildirin.</string>
     <string name="standby_fgs_title_active">SOS etkin</string>

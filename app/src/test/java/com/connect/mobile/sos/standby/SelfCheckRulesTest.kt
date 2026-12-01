@@ -115,4 +115,38 @@ class SelfCheckRulesTest {
         assertEquals(setOf(SelfCheckReason.SERVICE_STOPPED), SelfCheckRules.reasonsFor(HostStart.NotAllowed("x")))
         assertTrue(SelfCheckRules.reasonsFor(HostStart.Started).isEmpty())
     }
+
+    /** Review M3: servis başlayınca yalnızca D8 nedenleri kalkar. */
+    @Test fun hostStartClearsOnlyHostReasons() {
+        assertEquals(HealthAlertAction.Keep, SelfCheckRules.onHostStarted(null))
+        assertEquals(
+            HealthAlertAction.Clear,
+            SelfCheckRules.onHostStarted(setOf(SelfCheckReason.SERVICE_STOPPED, SelfCheckReason.BT_PERMISSION)),
+        )
+        assertEquals(
+            HealthAlertAction.Post(setOf(SelfCheckReason.BT_RADIO_OFF)),
+            SelfCheckRules.onHostStarted(setOf(SelfCheckReason.SERVICE_STOPPED, SelfCheckReason.BT_RADIO_OFF)),
+        )
+        assertEquals(HealthAlertAction.Keep, SelfCheckRules.onHostStarted(setOf(SelfCheckReason.BATTERY_EXEMPTION_REVOKED)))
+    }
+
+    /** Review N6: kullanıcı nöbeti kapatınca nöbetle ilgili nedenler kalkar. */
+    @Test fun standbyEndClearsNonHostReasons() {
+        assertEquals(HealthAlertAction.Keep, SelfCheckRules.onStandbyEnded(null))
+        assertEquals(HealthAlertAction.Clear, SelfCheckRules.onStandbyEnded(setOf(SelfCheckReason.BT_RADIO_OFF)))
+        assertEquals(
+            HealthAlertAction.Post(setOf(SelfCheckReason.SERVICE_STOPPED)),
+            SelfCheckRules.onStandbyEnded(setOf(SelfCheckReason.SERVICE_STOPPED, SelfCheckReason.NOTIFICATIONS)),
+        )
+    }
+
+    @Test fun hostFailureMergesWithShownReasons() {
+        val notAllowed = HostStart.NotAllowed("x")
+        assertEquals(HealthAlertAction.Post(setOf(SelfCheckReason.SERVICE_STOPPED)), SelfCheckRules.withHostFailure(null, notAllowed))
+        assertEquals(
+            HealthAlertAction.Post(setOf(SelfCheckReason.SERVICE_STOPPED, SelfCheckReason.BT_RADIO_OFF)),
+            SelfCheckRules.withHostFailure(setOf(SelfCheckReason.BT_RADIO_OFF), notAllowed),
+        )
+        assertEquals(HealthAlertAction.Keep, SelfCheckRules.withHostFailure(setOf(SelfCheckReason.SERVICE_STOPPED), notAllowed))
+    }
 }

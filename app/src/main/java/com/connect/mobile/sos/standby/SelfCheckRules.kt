@@ -102,6 +102,34 @@ object SelfCheckRules {
             }
         }
 
+    /** D8 uyarısının nedenleri: servisin başlaması bunları giderir. */
+    val HOST_REASONS: Set<SelfCheckReason> = setOf(SelfCheckReason.SERVICE_STOPPED, SelfCheckReason.BT_PERMISSION)
+
+    /** D8: gösterilen nedenlere servis başlatma hatasının nedenleri eklenir (diğerleri kaybolmaz). */
+    fun withHostFailure(shown: Set<SelfCheckReason>?, result: HostStart): HealthAlertAction {
+        val reasons = (shown.orEmpty() + reasonsFor(result)).sortedBy { it.ordinal }.toSet()
+        return if (reasons.isEmpty() || reasons == shown) HealthAlertAction.Keep else HealthAlertAction.Post(reasons)
+    }
+
+    /**
+     * Review M3: servis başladı. Yalnızca servisin giderdiği nedenler ([HOST_REASONS]) kalkar; BT radyosu,
+     * bildirimler, pil muafiyeti gibi nedenler gösterilmeye devam eder.
+     */
+    fun onHostStarted(shown: Set<SelfCheckReason>?): HealthAlertAction = keepOnly(shown) { it !in HOST_REASONS }
+
+    /** Review N6: kullanıcı nöbeti kapattı; nöbetle ilgili nedenler kalkar, yalnızca D8 nedenleri kalır. */
+    fun onStandbyEnded(shown: Set<SelfCheckReason>?): HealthAlertAction = keepOnly(shown) { it in HOST_REASONS }
+
+    private fun keepOnly(shown: Set<SelfCheckReason>?, keep: (SelfCheckReason) -> Boolean): HealthAlertAction {
+        if (shown == null) return HealthAlertAction.Keep
+        val rest = shown.filterTo(linkedSetOf(), keep)
+        return when {
+            rest.isEmpty() -> HealthAlertAction.Clear
+            rest == shown -> HealthAlertAction.Keep
+            else -> HealthAlertAction.Post(rest)
+        }
+    }
+
     /** D8: servis başlatma hatasının uyarı nedenleri (nöbet durdu + varsa eksik izin). */
     fun reasonsFor(result: HostStart): Set<SelfCheckReason> = when (result) {
         HostStart.Started -> emptySet()
