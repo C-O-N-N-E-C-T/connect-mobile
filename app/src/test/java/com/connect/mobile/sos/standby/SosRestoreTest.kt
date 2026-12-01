@@ -2,6 +2,7 @@ package com.connect.mobile.sos.standby
 
 import com.connect.mobile.auth.grant.MonotonicClock
 import com.connect.mobile.protocol.SosProtocol
+import com.connect.mobile.sos.SosDefaults
 import com.connect.mobile.sos.SosState
 import com.connect.mobile.sos.TriggerSource
 import com.connect.mobile.sos.standby.SosEffect.ArmCountdown
@@ -80,14 +81,14 @@ class SosRestoreTest {
         val t = SosRestore.restore(countdownRecord(deadline), ctx)
         assertEquals(SosMachine(SosState.Countdown(TriggerSource.NOTIFICATION, deadline), true), t.next)
         // ArmCountdown(aynı bitiş): denetleyici WakeLock'u kalan süre + 15 sn ile alır.
-        assertEquals(listOf(ArmCountdown(deadline), ShowAlert, EnsureHost), t.effects)
+        assertEquals(listOf(ArmCountdown(deadline), ShowAlert, EnsureHost, ScheduleSelfCheck), t.effects)
         assertFalse(t.persist)
     }
 
     @Test fun overdueByExactlyGraceActivates() {
         val t = SosRestore.restore(countdownRecord(R.NOW_ELAPSED - SosRestore.OVERDUE_GRACE_MS), ctx)
         assertEquals(SosMachine(R.newActive, true), t.next)
-        assertEquals(listOf(CancelAlert, EnsureHost, BroadcastStart(R.newActive)), t.effects)
+        assertEquals(listOf(CancelAlert, EnsureHost, ScheduleSelfCheck, BroadcastStart(R.newActive)), t.effects)
         assertTrue(t.persist)
     }
 
@@ -118,7 +119,7 @@ class SosRestoreTest {
     private fun assertFreshCountdown(t: Transition) {
         val fresh = SosState.Countdown(TriggerSource.NOTIFICATION, R.NOW_ELAPSED + R.COUNTDOWN_MS)
         assertEquals(SosMachine(fresh, true), t.next)
-        assertEquals(listOf(ArmCountdown(fresh.deadlineElapsedMs), ShowAlert, EnsureHost), t.effects)
+        assertEquals(listOf(ArmCountdown(fresh.deadlineElapsedMs), ShowAlert, EnsureHost, ScheduleSelfCheck), t.effects)
         assertTrue(t.persist)
     }
 
@@ -128,7 +129,7 @@ class SosRestoreTest {
         assertEquals(SosMachine(expected, true), t.next)
         // persist = true: denetleyici kaydı BroadcastStart'tan önce yazar (D7).
         assertTrue(t.persist)
-        assertEquals(listOf(EnsureHost, BroadcastStart(expected)), t.effects)
+        assertEquals(listOf(EnsureHost, ScheduleSelfCheck, BroadcastStart(expected)), t.effects)
     }
 
     @Test fun sosActiveRestoreAt65535RotatesSession() {
@@ -158,6 +159,33 @@ class SosRestoreTest {
         assertEquals(R.BOOT, p.countdownBootCount)
         assertEquals(true, p.batteryExemptBaseline)
         assertEquals(SosMachine(c, true), SosRestore.restore(p, ctx).next)
+    }
+
+    /** N5: aralık dışı sessionId/seq bozuk kayıttır → Off; akla yatmayan uzak bitiş → taze geri sayım. */
+    @Test fun outOfRangeSessionOrSeqRestoresOff() {
+        assertOff(SosRestore.restore(activeRecord(seq = 1, sid = 0L), ctx))
+        assertOff(SosRestore.restore(activeRecord(seq = 1, sid = SosProtocol.UINT32_MAX + 1), ctx))
+        assertOff(SosRestore.restore(activeRecord(seq = -1), ctx))
+        assertOff(SosRestore.restore(activeRecord(seq = SosProtocol.UINT16_MAX + 1), ctx))
+        assertTrue(SosRestore.restore(activeRecord(seq = 1, sid = SosProtocol.UINT32_MAX), ctx).next.state is SosState.SosActive)
+    }
+
+    @Test fun implausiblyFarDeadlineStartsFreshCountdown() {
+        val far = R.NOW_ELAPSED + SosDefaults.COUNTDOWN_MAX_MS + 1
+        assertFreshCountdown(SosRestore.restore(countdownRecord(far), ctx))
+        val atMax = R.NOW_ELAPSED + SosDefaults.COUNTDOWN_MAX_MS
+        assertEquals(atMax, (SosRestore.restore(countdownRecord(atMax), ctx).next.state as SosState.Countdown).deadlineElapsedMs)
+    }
+
+    @Test fun everyNonOffRestoreSchedulesSelfCheck() {
+        val records = listOf(
+            record(PersistedSos.Kind.STANDBY),
+            countdownRecord(R.NOW_ELAPSED + 5_000),
+            countdownRecord(R.NOW_ELAPSED - 5_000),
+            countdownRecord(R.NOW_ELAPSED - 50_000),
+            activeRecord(seq = 2),
+        )
+        for (p in records) assertTrue(p.toString(), ScheduleSelfCheck in SosRestore.restore(p, ctx).effects)
     }
 
     @Test fun countdownSettingIsClamped() {

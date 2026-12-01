@@ -200,7 +200,8 @@ class SosReducerTest {
         assertEquals(R.ACTIVE, t.next)
         assertTrue(t.persist)
         assertFalse(t.ignored)
-        assertTrue(t.effects.isEmpty())
+        // N2: StopSos sonra Standby'a döneceği için SOS uyarı kanalı da garanti edilir.
+        assertEquals(listOf(EnsureAlertChannel), t.effects)
     }
 
     @Test fun heartbeatIncrementsSeqOnlyInSosActive() {

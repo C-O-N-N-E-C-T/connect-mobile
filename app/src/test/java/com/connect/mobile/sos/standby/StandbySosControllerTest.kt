@@ -198,7 +198,7 @@ class StandbySosControllerTest {
         assertEquals(old, rig.controller.state.value)
         runCurrent()
         assertEquals(old.copy(seq = 10), rig.controller.state.value)
-        assertEquals(listOf("write:SOS_ACTIVE:seq=10", "host.ensure", "broadcast.start:seq=10"), rig.calls.list)
+        assertEquals(listOf("write:SOS_ACTIVE:seq=10", "host.ensure", "selfcheck.schedule", "broadcast.start:seq=10"), rig.calls.list)
         assertEquals(old, rig.store.publishedBeforeWrite.single())
     }
 
@@ -218,7 +218,10 @@ class StandbySosControllerTest {
         val rig = Rig(this, record = Records.countdown(overdue))
         runCurrent()
         assertTrue(rig.controller.state.value is SosState.SosActive)
-        assertEquals(listOf("write:SOS_ACTIVE:seq=0", "alert.cancel", "host.ensure", "broadcast.start:seq=0"), rig.calls.list)
+        assertEquals(
+            listOf("write:SOS_ACTIVE:seq=0", "alert.cancel", "host.ensure", "selfcheck.schedule", "broadcast.start:seq=0"),
+            rig.calls.list,
+        )
     }
 
     @Test fun batteryBaselineCapturedOnStandbyStartAndClearedOnOff() = runTest {

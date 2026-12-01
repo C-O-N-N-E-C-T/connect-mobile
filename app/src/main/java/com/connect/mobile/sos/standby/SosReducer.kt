@@ -114,7 +114,9 @@ object SosReducer {
             ScheduleSelfCheck,
         )
         // SosActive: durum aynı, yalnızca "SOS bitince Standby'a dön" kaydedilir.
-        is SosState.SosActive -> if (!m.standbyEnabled) changed(m.copy(standbyEnabled = true)) else ignored(m, e)
+        // N2: StopSos sonra Standby'a dönebilir; D16 kanal garantisi orada da geçerli olsun.
+        is SosState.SosActive ->
+            if (!m.standbyEnabled) changed(m.copy(standbyEnabled = true), EnsureAlertChannel) else ignored(m, e)
         // Standby/Countdown: durum değişmez, bayrak açılır (normalde zaten açıktır).
         SosState.Standby, is SosState.Countdown -> ignored(m.copy(standbyEnabled = true), e, persist = !m.standbyEnabled)
     }
