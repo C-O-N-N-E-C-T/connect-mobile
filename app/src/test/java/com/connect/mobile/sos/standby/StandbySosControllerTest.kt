@@ -370,4 +370,60 @@ class StandbySosControllerTest {
         assertEquals(HostStart.Started, rig.controller.ensureHost())
         assertNull((rig.controller.state.value as SosState.SosActive).advertisingError)
     }
+
+    /** Review L6: ön plan yeniden denemesinde sistem reddi (NotAllowed) durumu değiştirmez; kapı engeli D8'dir. */
+    @Test fun appForegroundNotAllowedKeepsStateButBlockedAppliesD8() = runTest {
+        val rig = Rig(this)
+        step(rig, SosEvent.StartStandby)
+        rig.host.running = false
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        rig.controller.onAppForeground()
+        runCurrent()
+        assertEquals(SosState.Standby, rig.controller.state.value)
+        assertFalse("alerts.hostFailed" in rig.calls.list)
+        // Sonraki ekran açılışında yeniden denenir.
+        rig.calls.clear()
+        rig.controller.onAppForeground()
+        runCurrent()
+        assertEquals(listOf("host.ensure"), rig.calls.list)
+        rig.host.result = HostStart.Blocked(setOf(ReadinessItemId.BLUETOOTH_PERMISSIONS))
+        rig.controller.onAppForeground()
+        runCurrent()
+        assertEquals(SosState.Off, rig.controller.state.value)
+        assertTrue("alerts.hostFailed" in rig.calls.list)
+    }
+
+    @Test fun appForegroundNotAllowedInSosActiveDoesNotRewrite() = runTest {
+        val rig = Rig(this)
+        step(rig, SosEvent.ManualSos)
+        rig.host.running = false
+        rig.host.result = HostStart.NotAllowed("x")
+        val writes = rig.store.writes.size
+        rig.controller.onAppForeground()
+        runCurrent()
+        assertNull((rig.controller.state.value as SosState.SosActive).advertisingError)
+        assertEquals(writes, rig.store.writes.size)
+    }
+
+    /** Review N10: "Off ise dur" kararı tek yazarda, geri yüklemeden sonra verilir. */
+    @Test fun stopHostIfOffDecidesInTheActor() = runTest {
+        val off = Rig(this)
+        off.controller.stopHostIfOff()
+        runCurrent()
+        assertEquals(listOf("host.stop"), off.calls.list)
+
+        val standby = Rig(this)
+        step(standby, SosEvent.StartStandby)
+        standby.calls.clear()
+        standby.controller.stopHostIfOff()
+        runCurrent()
+        assertTrue(standby.calls.list.isEmpty())
+
+        // D2 süresi dolmuş: ilk değer Off, ama karar geç geri yüklemeden sonra verilir.
+        val late = Rig(this, record = Records.standby(), timeOutFirstRead = true)
+        late.controller.stopHostIfOff()
+        runCurrent()
+        assertEquals(SosState.Standby, late.controller.state.value)
+        assertFalse("host.stop" in late.calls.list)
+    }
 }

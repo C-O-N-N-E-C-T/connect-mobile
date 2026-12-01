@@ -45,7 +45,7 @@ class StandbySelfCheckWorker(context: Context, params: WorkerParameters) : Corou
             // D8 durumu Off yaptıysa bildirime dokunulmaz (D8 uyarısı kalır).
             val expectedRunning = controller.state.value != SosState.Off
             val notifications = StandbyNotifications(app).also { it.ensureChannels() }
-            notifications.apply(SelfCheckRules.alertAction(notifications.currentHealthReasons(), verdict, expectedRunning))
+            notifications.update { shown -> SelfCheckRules.alertAction(shown, verdict, expectedRunning) }
             container.log.debug("standby self-check: ${verdict.javaClass.simpleName}")
         } catch (e: CancellationException) {
             throw e

@@ -47,12 +47,13 @@ import kotlinx.coroutines.launch
 class VictimSosService : Service() {
     private var scope: CoroutineScope? = null
     private var stateUpdates: Job? = null
+    private var instance = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        liveness.onCreate()
+        instance = liveness.onCreate()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
 
@@ -82,13 +83,11 @@ class VictimSosService : Service() {
         }
         controller?.onHostStarted()
         // Review M3: servis yalnızca kendi giderdiği D8 nedenlerini kaldırır; diğer uyarılar kalır.
-        notifications.apply(SelfCheckRules.onHostStarted(notifications.currentHealthReasons()))
+        notifications.update(SelfCheckRules::onHostStarted)
 
-        scope?.launch {
-            // Review H1: D2 geç okuması dahil geri yükleme bitsin; durum gerçekten Off ise dur.
-            controller?.awaitIdle()
-            if (state.value == SosState.Off) stopNow()
-        }
+        // Review H1 + N10: "durum Off mu?" kararını tek yazar verir, D2 geç okuması dahil geri yüklemeden sonra;
+        // Off ise denetleyici host'u (bu servisi) durdurur. Karar ile durdurma arasında geçiş araya giremez.
+        if (controller != null) controller.stopHostIfOff() else if (state.value == SosState.Off) stopNow()
         if (stateUpdates == null) {
             stateUpdates = scope?.launch {
                 state.collect { if (it != SosState.Off) notifications.updateForeground(it) }
@@ -98,7 +97,7 @@ class VictimSosService : Service() {
     }
 
     override fun onDestroy() {
-        liveness.onDestroy()
+        liveness.onDestroy(instance)
         scope?.cancel()
         scope = null
         stateUpdates = null

@@ -7,10 +7,10 @@ import com.connect.mobile.sos.standby.SelfCheckRules
 /** OSP-87 (#4, D8, review N4/N6): denetleyicinin uyarı kapısının bildirim uygulaması. */
 class NotificationHealthAlerts(private val notifications: StandbyNotifications) : HealthAlerts {
     override fun hostFailed(result: HostStart) {
-        notifications.apply(SelfCheckRules.withHostFailure(notifications.currentHealthReasons(), result))
+        notifications.update { shown -> SelfCheckRules.withHostFailure(shown, result) }
     }
 
     override fun standbyEnded() {
-        notifications.apply(SelfCheckRules.onStandbyEnded(notifications.currentHealthReasons()))
+        notifications.update(SelfCheckRules::onStandbyEnded)
     }
 }

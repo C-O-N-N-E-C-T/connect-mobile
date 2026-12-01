@@ -15,11 +15,11 @@ class HostLivenessTest {
     /** L1: durdurma istendi, onDestroy henüz gelmedi: "çalışıyor" sayılmaz, host yeniden başlatır. */
     @Test fun pendingStopIsNotReused() {
         val l = HostLiveness()
-        l.onCreate()
+        val a = l.onCreate()
         l.onStartCommand()
         assertTrue(l.onStopRequested())
         assertFalse(l.isRunning())
-        l.onDestroy()
+        l.onDestroy(a)
         assertFalse(l.isRunning())
     }
 
@@ -52,5 +52,28 @@ class HostLivenessTest {
 
     @Test fun processDeathResetsEverything() {
         assertFalse(HostLiveness().isRunning())
+    }
+
+    /** Review N9: eski örneğin onDestroy'u, arada istenen yeni başlatmanın bekleme bayrağını silmez. */
+    @Test fun oldInstanceDestroyKeepsNewPendingStart() {
+        val l = HostLiveness()
+        val a = l.onCreate()
+        l.onStartCommand()
+        assertTrue(l.onStopRequested()) // A için stopService
+        l.onStartRequested() // B istendi
+        l.onDestroy(a) // A'nın onDestroy'u B'nin onStartCommand'ından önce
+        assertFalse("B başlamadan stopService çağrılmamalı (L2)", l.onStopRequested())
+    }
+
+    @Test fun oldInstanceDestroyDoesNotHideNewRunningInstance() {
+        val l = HostLiveness()
+        val a = l.onCreate()
+        l.onStartRequested()
+        val b = l.onCreate()
+        l.onStartCommand()
+        l.onDestroy(a)
+        assertTrue(l.isRunning())
+        l.onDestroy(b)
+        assertFalse(l.isRunning())
     }
 }

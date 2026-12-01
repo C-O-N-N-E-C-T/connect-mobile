@@ -102,8 +102,16 @@ class StandbyNotifications(context: Context) {
         manager.cancel(HEALTH_NOTIFICATION_ID)
     }
 
+    /**
+     * Review N11: tek `standby_health` bildiriminin oku-karar ver-yaz adımı süreç genelinde tek kilit altında
+     * (aktör, servis ve öz denetim işçisi farklı iş parçacıklarından günceller; bir neden kaybolmasın).
+     */
+    fun update(decide: (Set<SelfCheckReason>?) -> HealthAlertAction) {
+        synchronized(HEALTH_LOCK) { apply(decide(currentHealthReasons())) }
+    }
+
     /** Saf kuralların ([com.connect.mobile.sos.standby.SelfCheckRules]) kararını uygular. */
-    fun apply(action: HealthAlertAction) {
+    private fun apply(action: HealthAlertAction) {
         when (action) {
             is HealthAlertAction.Post -> showHealthAlert(action.reasons)
             HealthAlertAction.Clear -> clearHealthAlert()
@@ -138,6 +146,7 @@ class StandbyNotifications(context: Context) {
         const val HEALTH_CHANNEL_ID = "standby_health"
         const val SERVICE_NOTIFICATION_ID = 9101
         const val HEALTH_NOTIFICATION_ID = 9102
+        private val HEALTH_LOCK = Any()
         private const val EXTRA_REASONS = "com.connect.mobile.standby.HEALTH_REASONS"
 
         @StringRes

@@ -12,18 +12,24 @@ package com.connect.mobile.sos.standby
  * Bütün çağrılar iş parçacığı güvenlidir.
  */
 class HostLiveness {
-    private var running = false
+    /** Çalışan servis örneğinin kimliği (0 = yok). Review N9: eski örneğin onDestroy'u yenisini silmez. */
+    private var liveInstance = 0
+    private var nextInstance = 0
     private var startPending = false
     private var stopRequested = false
 
-    @Synchronized fun onCreate() {
-        running = true
+    /** Yeni servis örneği oluştu; dönen kimlik onDestroy'a verilir. */
+    @Synchronized fun onCreate(): Int {
+        liveInstance = ++nextInstance
+        return liveInstance
     }
 
-    @Synchronized fun onDestroy() {
-        running = false
-        startPending = false
-        stopRequested = false
+    /**
+     * Örnek yok edildi. Review N9: yalnızca kendi "çalışıyor" bilgisini siler; arada istenmiş yeni bir başlatmanın
+     * (startPending) ya da durdurmanın bayrakları korunur.
+     */
+    @Synchronized fun onDestroy(instance: Int) {
+        if (liveInstance == instance) liveInstance = 0
     }
 
     /** Servis `onStartCommand`'a ulaştı (bekleyen başlatma tamamlandı). */
@@ -52,5 +58,5 @@ class HostLiveness {
     }
 
     /** Servis çalışıyor ve kalacak (yeniden kullanılabilir; öz denetim de bunu okur). */
-    @Synchronized fun isRunning(): Boolean = running && !stopRequested
+    @Synchronized fun isRunning(): Boolean = liveInstance != 0 && !stopRequested
 }

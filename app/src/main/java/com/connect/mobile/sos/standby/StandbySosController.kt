@@ -61,6 +61,7 @@ class StandbySosController(
         data class Expire(val deadlineElapsedMs: Long) : Command
         data object HostStarted : Command
         data object AppForeground : Command
+        data object StopHostIfOff : Command
         data class EnsureHost(val done: CompletableDeferred<HostStart?>) : Command
         data class HostFailed(val result: HostStart) : Command
         data class Barrier(val done: CompletableDeferred<Unit>) : Command
@@ -127,6 +128,14 @@ class StandbySosController(
         return done.await()
     }
 
+    /**
+     * Review N10: servis, geri yükleme sonrası durum Off ise durdurulsun. Karar tek yazarda verilir; "Off mu?"
+     * okuması ile durdurma arasında başka bir geçiş araya giremez (aktör geri yüklemeyi önce bitirir).
+     */
+    fun stopHostIfOff() {
+        commands.trySend(Command.StopHostIfOff)
+    }
+
     /** Öz denetim girdisi (D13); bloklayan okuma yapar, ana iş parçacığında çağrılmamalı. */
     fun selfCheckInput(probe: ReadinessProbe): SelfCheckInput {
         val facts = probe.snapshot()
@@ -160,8 +169,12 @@ class StandbySosController(
                 hostStarted()
             }
             Command.AppForeground ->
-                if (machine.state != SosState.Off && !host.isRunning()) ensureHostNow()
-            is Command.EnsureHost -> command.done.complete(ensureHostNow())
+                if (machine.state != SosState.Off && !host.isRunning()) ensureHostNow(d8OnNotAllowed = false)
+            is Command.EnsureHost -> command.done.complete(ensureHostNow(d8OnNotAllowed = true))
+            Command.StopHostIfOff -> if (machine.state == SosState.Off) {
+                log.debug("sos host stop: state is Off after restore")
+                host.stop()
+            }
             is Command.HostFailed -> hostFailed(command.result)
             is Command.Barrier -> command.done.complete(Unit)
         }
@@ -233,8 +246,14 @@ class StandbySosController(
         if (!t.ignored) applyTransition(t, "HostStarted")
     }
 
-    /** Off değilse servisi başlatır (D8 başarısızlıkta). Zaten çalışan servis bulunursa M2 hatası kalkar. */
-    private suspend fun ensureHostNow(): HostStart? {
+    /**
+     * Off değilse servisi başlatır. Zaten çalışan servis bulunursa M2 hatası kalkar.
+     *
+     * @param d8OnNotAllowed false (ekran ön plana geldi, review L6): sistemin başlatmayı reddetmesi (ör. süreç
+     *   henüz görünür sayılmadı) durumu değiştirmez; sonraki ekran açılışında yeniden denenir. Kapı engeli
+     *   (Blocked, ör. BT izni geri alındı) her zaman D8'dir.
+     */
+    private suspend fun ensureHostNow(d8OnNotAllowed: Boolean): HostStart? {
         if (machine.state == SosState.Off) return null
         val result = try {
             host.ensureRunning()
@@ -243,7 +262,9 @@ class StandbySosController(
         } catch (e: Exception) {
             HostStart.NotAllowed(e.javaClass.simpleName)
         }
-        if (result !is HostStart.Started) {
+        if (result is HostStart.NotAllowed && !d8OnNotAllowed) {
+            log.debug("sos host start not allowed on foreground (${result.reason}); retry on next screen")
+        } else if (result !is HostStart.Started) {
             hostFailed(result)
         } else if (host.isRunning()) {
             // Yeni başlatmada onHostStarted servisten gelir; çalışan serviste o çağrı gelmez.
