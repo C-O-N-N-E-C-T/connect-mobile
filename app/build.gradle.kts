@@ -9,14 +9,20 @@ plugins {
     alias(libs.plugins.androidx.room)
 }
 
-// local.properties is git-ignored (the repo is PUBLIC). Missing keys default to "" so the app still
-// builds and shows "not configured" instead of failing.
+// local.properties is git-ignored (the repo is PUBLIC). CI has no local.properties (OSP-94), so each
+// key falls back to an environment variable of the same name. Missing keys default to "" so the app
+// still builds and shows "not configured" instead of failing.
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-fun localProp(key: String): String = localProps.getProperty(key, "").trim()
+/** Lookup order: local.properties (developer machine) -> environment variable (CI) -> "". */
+fun configValue(key: String): String {
+    val fromFile = localProps.getProperty(key, "").trim()
+    if (fromFile.isNotEmpty()) return fromFile
+    return providers.environmentVariable(key).orNull?.trim().orEmpty()
+}
 
 fun javaString(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -31,19 +37,24 @@ android {
         applicationId = "com.connect.mobile"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // OSP-94: versionName follows the git tag (vMAJOR.MINOR.PATCH);
+        // versionCode = MAJOR * 10000 + MINOR * 100 + PATCH, so it always increases.
+        versionCode = 400
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "SUPABASE_URL", javaString(localProp("SUPABASE_URL")))
-        buildConfigField("String", "SUPABASE_ANON_KEY", javaString(localProp("SUPABASE_ANON_KEY")))
-        buildConfigField("String", "API_BASE_URL", javaString(localProp("API_BASE_URL")))
+        buildConfigField("String", "SUPABASE_URL", javaString(configValue("SUPABASE_URL")))
+        buildConfigField("String", "SUPABASE_ANON_KEY", javaString(configValue("SUPABASE_ANON_KEY")))
+        buildConfigField("String", "API_BASE_URL", javaString(configValue("API_BASE_URL")))
     }
 
     buildTypes {
         debug {
-            // Debug only: fake OSP-60 backend (default on). Set CONNECT_FAKE_BACKEND=false to use API_BASE_URL.
-            val useFake = localProp("CONNECT_FAKE_BACKEND").ifEmpty { "true" }.toBoolean()
+            // Debug only: fake OSP-60 backend (default on). Set CONNECT_FAKE_BACKEND=false (local.properties
+            // or environment variable) to use API_BASE_URL. Anything other than true/false fails the build.
+            val fakeRaw = configValue("CONNECT_FAKE_BACKEND").ifEmpty { "true" }
+            val useFake = fakeRaw.lowercase().toBooleanStrictOrNull()
+                ?: throw GradleException("CONNECT_FAKE_BACKEND must be true or false, was \"$fakeRaw\"")
             buildConfigField("boolean", "USE_FAKE_BACKEND", useFake.toString())
         }
         release {
