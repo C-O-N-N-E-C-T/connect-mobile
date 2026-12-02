@@ -55,6 +55,17 @@ jobs:
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install \
             "platforms;android-37.0" "build-tools;37.0.0"
 
+      - name: TEMP DEBUG plugin resolution
+        continue-on-error: true
+        run: |
+          P=org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.4.21/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.4.21.pom
+          for base in https://dl.google.com/dl/android/maven2 https://repo.maven.apache.org/maven2 https://plugins.gradle.org/m2; do
+            echo "== $base"; curl -sS -o /dev/null -w '%{http_code} %{redirect_url} ip=%{remote_ip}\n' "$base/$P" || true
+          done
+          ls -la ~/.gradle ~/.gradle/init.d 2>/dev/null || true
+          for f in ~/.gradle/init.d/* ~/.gradle/gradle.properties; do [ -f "$f" ] && { echo "== $f"; grep -vi "token\|password\|key" "$f" | head -60; }; done
+          ./gradlew help --info 2>&1 | grep -E "compose|Could not|status code|Resource missing|repo|Caused by|went wrong|offline|BUILD" | grep -v "^\s*at " | head -80 || true
+
       - name: JVM unit tests (debug variant)
         run: ./gradlew testDebugUnitTest --stacktrace
 
