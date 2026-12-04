@@ -140,7 +140,7 @@ private fun ModeCard(
             color = ConnectPalette.Primary,
             fontSize = 20.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.12.em,
+            letterSpacing = 0.02.em,
             textAlign = TextAlign.Center,
         )
         Text(

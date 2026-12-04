@@ -1,0 +1,74 @@
+package com.connect.mobile.sos.standby
+
+import android.app.Application
+import android.content.Context
+import android.os.PowerManager
+import androidx.datastore.preferences.preferencesDataStoreFile
+import com.connect.mobile.auth.grant.MonotonicClock
+import com.connect.mobile.readiness.ReadinessProbe
+import com.connect.mobile.readiness.StandbyReadiness
+import com.connect.mobile.sos.broadcast.LoggingSosBroadcaster
+import com.connect.mobile.sos.standby.system.AndroidCountdownWakeLock
+import com.connect.mobile.sos.standby.system.AppForegroundCallbacks
+import com.connect.mobile.sos.standby.system.AndroidStandbyHost
+import com.connect.mobile.sos.standby.system.DataStoreSosStateStore
+import com.connect.mobile.sos.standby.system.NotificationHealthAlerts
+import com.connect.mobile.sos.standby.system.NotifierCountdownAlert
+import com.connect.mobile.sos.standby.system.StandbyNotifications
+import com.connect.mobile.sos.standby.system.WorkManagerSelfCheckScheduler
+import com.connect.mobile.ui.sos.SosAlertNotifier
+import com.connect.mobile.util.AppLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+/**
+ * OSP-87 (#4, D1): gerçek SOS denetleyicisinin bağlantıları. AppContainer yalnızca [createController]'ı
+ * çağırır (tasarım §6.2: AppContainer'da üç satır değişir, bağlamanın tamamı burada).
+ *
+ * Bu dosya `sos/standby/` içindeki tek Android bağımlı dosyadır (StandbyPurityTest onu adıyla hariç tutar);
+ * iş kuralı içermez.
+ */
+object StandbyModule {
+
+    /**
+     * Süreç başına bir kez (AppContainer'ın `by lazy` alanından) çağrılır. Kalıcı kaydı en çok 300 ms
+     * bekleyerek okur (D2), bu yüzden ilk erişim ana iş parçacığını kısa süre bloklayabilir.
+     */
+    fun createController(
+        context: Context,
+        monotonicClock: MonotonicClock,
+        readinessProbe: ReadinessProbe,
+        standbyReadiness: StandbyReadiness,
+        log: AppLogger,
+    ): StandbySosController {
+        val appContext = context.applicationContext
+        val store = DataStoreSosStateStore(produceFile = { appContext.preferencesDataStoreFile(DataStoreSosStateStore.FILE_NAME) })
+        val controller = StandbySosController(
+            // Tek yazar: aktör ve zamanlayıcı aynı tek iş parçacıklı görünümde sırayla çalışır (§3.3).
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
+            store = store,
+            clock = monotonicClock,
+            wallClock = System::currentTimeMillis,
+            settings = store,
+            host = AndroidStandbyHost(appContext, standbyReadiness),
+            wakeLock = AndroidCountdownWakeLock(appContext),
+            alert = NotifierCountdownAlert(SosAlertNotifier(appContext)),
+            broadcaster = LoggingSosBroadcaster(log, monotonicClock),
+            selfCheck = WorkManagerSelfCheckScheduler(appContext),
+            log = log,
+            // Review N3: tam hazırlık okuması yerine tek PowerManager çağrısı; okunamazsa probe'a düşülür.
+            batteryExemptNow = { batteryExempt(appContext) ?: readinessProbe.snapshot().ignoringBatteryOptimizations },
+            healthAlerts = NotificationHealthAlerts(StandbyNotifications(appContext)),
+        )
+        // Review M2: ekran ön plana gelince servis yoksa yeniden başlatılır (applicationContext = Application).
+        (appContext as? Application)?.registerActivityLifecycleCallbacks(AppForegroundCallbacks(controller))
+        return controller
+    }
+
+    private fun batteryExempt(context: Context): Boolean? = try {
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
+    } catch (e: RuntimeException) {
+        null
+    }
+}

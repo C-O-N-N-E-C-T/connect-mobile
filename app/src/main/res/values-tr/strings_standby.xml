@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-87 (#4): nöbetçi ön plan servisi ve öz denetim bildirimleri (Türkçe). Anahtarlar values/strings_standby.xml ile aynı olmalı (StandbyStringsParityTest). -->
+<resources>
+    <string name="standby_service_channel_name">Nöbet servisi</string>
+    <string name="standby_service_channel_description">CONNECT nöbetinin açık olduğunu gösterir.</string>
+    <string name="standby_health_channel_name">Nöbet sorunları</string>
+    <string name="standby_health_channel_description">Nöbet durduğunda veya gerekli bir ayar kapatıldığında uyarır.</string>
+    <string name="standby_fgs_title_standby">CONNECT nöbeti açık</string>
+    <string name="standby_fgs_text_standby">Nöbet etkin. Açmak için dokunun.</string>
+    <string name="standby_fgs_title_checking">CONNECT</string>
+    <string name="standby_fgs_text_checking">Nöbet durumu denetleniyor.</string>
+    <string name="standby_fgs_title_countdown">SOS geri sayımı sürüyor</string>
+    <string name="standby_fgs_text_countdown">CONNECT\'i açın ve iyi olup olmadığınızı bildirin.</string>
+    <string name="standby_fgs_title_active">SOS etkin</string>
+    <string name="standby_fgs_text_active">SOS sinyaliniz açık. Açmak için dokunun.</string>
+    <string name="standby_health_title">CONNECT nöbetinde sorun var</string>
+    <string name="standby_health_open_app">Düzeltmek için CONNECT\'i açın.</string>
+    <string name="standby_health_reason_service_stopped">Nöbet durdu.</string>
+    <string name="standby_health_reason_bt_permission">Bluetooth izni kaldırıldı.</string>
+    <string name="standby_health_reason_bt_radio_off">Bluetooth kapalı.</string>
+    <string name="standby_health_reason_notifications">Bildirimler kapalı.</string>
+    <string name="standby_health_reason_advertiser_unsupported">Bu telefon SOS sinyali gönderemiyor.</string>
+    <string name="standby_health_reason_battery">Pil optimizasyonu yeniden açıldı.</string>
+</resources>

@@ -102,7 +102,7 @@ class FakeSosController(
         } else {
             current
         }
-        SosEvent.ProfileChanged -> if (current is SosState.SosActive) nextSeq(current) else current
+        SosEvent.ProfileChanged, SosEvent.Heartbeat -> if (current is SosState.SosActive) nextSeq(current) else current
         SosEvent.AdvertisingStarted ->
             if (current is SosState.SosActive) current.copy(advertisingError = null) else current
         is SosEvent.AdvertisingFailed ->

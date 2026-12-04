@@ -50,7 +50,7 @@ private val ConnectTypography = Typography(
         fontWeight = FontWeight.ExtraBold,
         fontSize = 20.sp,
         lineHeight = 27.sp,
-        letterSpacing = 0.12.em,
+        letterSpacing = 0.02.em,
         color = ConnectPalette.Primary,
         textAlign = TextAlign.Center,
     ),
