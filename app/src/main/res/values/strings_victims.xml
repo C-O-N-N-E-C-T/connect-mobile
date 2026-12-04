@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-93 (#11): kurtarıcı bulunan afetzedeler listesi ve detayı (İngilizce varsayılan). Her metin values-tr/strings_victims.xml içinde de olmalı (VictimsStringsParityTest). Değer etiketleri (yaş, cinsiyet, alerji) strings_profile.xml'den ortak kullanılır. -->
+<resources>
+    <string name="victims_open_list">Discovered victims</string>
+    <string name="victims_title">Discovered victims</string>
+    <string name="victims_back">Back</string>
+    <string name="victims_ble_notice">Victims are detected over Bluetooth without authentication. Their information is self-reported.</string>
+    <string name="victims_empty">No victims discovered yet.</string>
+    <string name="victims_absence_hint">The absence of records never implies the absence of victims.</string>
+    <string name="victims_card_headcount">People: %1$d</string>
+    <string name="victims_card_battery">Battery: %1$d%%</string>
+    <string name="victims_card_duration">SOS for %1$d min</string>
+    <string name="victims_card_last_seen">Last update %1$s</string>
+    <string name="victims_direct">Direct</string>
+    <string name="victims_relayed">Relayed</string>
+    <string name="victims_signal_lost">Signal lost</string>
+    <string name="victims_activity_inconclusive">Inconclusive observation</string>
+    <string name="victims_activity_detected">Detected activity</string>
+    <string name="victims_activity_none">No detected activity</string>
+    <string name="victims_detail_title">Victim %1$s</string>
+    <string name="victims_health_title">Health information</string>
+    <string name="victims_unverified">Self-reported, unverified — do not use for transfusion without laboratory cross-matching.</string>
+    <string name="victims_no_consent">No health information was shared.</string>
+    <string name="victims_health_blood">Blood type</string>
+    <string name="victims_health_age">Age group</string>
+    <string name="victims_health_gender">Gender</string>
+    <string name="victims_health_allergies">Allergies</string>
+    <string name="victims_health_chronic">Chronic conditions</string>
+    <string name="victims_notes_title">Field notes</string>
+    <string name="victims_note_hint">Write a field note</string>
+    <string name="victims_note_add">Add note</string>
+    <string name="victims_note_invalid">Enter a note (up to 500 characters).</string>
+    <string name="victims_no_notes">No notes yet.</string>
+    <string name="victims_deleted">This victim record is no longer available.</string>
+    <string name="victims_debug_seed">DEBUG: add sample victims</string>
+</resources>

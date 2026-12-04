@@ -1,4 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OSP-84 (#1): boş iskelet (İngilizce varsayılan). Sahibi: kart #6 (Afetzede profili ve KVKK onay ekranı). Her metin hem burada hem values-tr/strings_profile.xml içinde olmalı. -->
+<!-- OSP-91 (E1): Afetzede profili ve KVKK rıza ekranı (İngilizce varsayılan). Her metin values-tr/strings_profile.xml içinde de olmalı. -->
 <resources>
+    <string name="profile_open">Profile and consent</string>
+    <string name="profile_title">Profile and consent</string>
+    <string name="profile_intro">Pre-disaster profile. Stored only on this device. No account needed.</string>
+    <string name="profile_headcount">People with you</string>
+    <string name="profile_optional_title">Optional information (off by default)</string>
+    <string name="profile_share_hint">Each item is shared over Bluetooth only if you switch it on.</string>
+    <string name="profile_blood_type">Blood type</string>
+    <string name="profile_age_group">Age group</string>
+    <string name="profile_gender">Gender</string>
+    <string name="profile_allergies">Allergies</string>
+    <string name="profile_chronic">Chronic conditions</string>
+    <string name="profile_unspecified">Not specified</string>
+    <string name="profile_age_0_2">0–2</string>
+    <string name="profile_age_3_12">3–12</string>
+    <string name="profile_age_13_17">13–17</string>
+    <string name="profile_age_18_64">18–64</string>
+    <string name="profile_age_65_plus">65+</string>
+    <string name="profile_gender_female">Female</string>
+    <string name="profile_gender_male">Male</string>
+    <string name="profile_gender_other">Other</string>
+    <string name="profile_allergy_antibiotics">Penicillin / antibiotics</string>
+    <string name="profile_allergy_nsaid">NSAIDs (pain relievers)</string>
+    <string name="profile_allergy_latex">Latex</string>
+    <string name="profile_chronic_diabetes">Diabetes / insulin</string>
+    <string name="profile_chronic_anticoagulant">Blood thinners</string>
+    <string name="profile_chronic_kidney">Kidney disease / dialysis</string>
+    <string name="profile_emergency_contact">Emergency contact (never shared over Bluetooth)</string>
+    <string name="profile_privacy_title">Privacy</string>
+    <string name="profile_privacy_unencrypted">Shared data is broadcast over Bluetooth without encryption.</string>
+    <string name="profile_privacy_nonrecallable">Copies others have already received cannot be recalled, even after you withdraw consent.</string>
+    <string name="profile_survival_title">Earthquake safety</string>
+    <string name="profile_survival_drop">Drop</string>
+    <string name="profile_survival_drop_desc">Get down on the ground.</string>
+    <string name="profile_survival_cover">Cover</string>
+    <string name="profile_survival_cover_desc">Take shelter under a sturdy table.</string>
+    <string name="profile_survival_hold">Hold on</string>
+    <string name="profile_survival_hold_desc">Stay under cover until the shaking stops.</string>
+    <string name="profile_withdraw">Withdraw consent</string>
+    <string name="profile_delete">Delete profile</string>
+    <string name="profile_back">Back</string>
+    <string name="profile_share_switch">Share</string>
+    <string name="profile_headcount_decrease">Decrease number of people</string>
+    <string name="profile_headcount_increase">Increase number of people</string>
+    <string name="profile_confirm_withdraw">Withdraw consent? Your shared health details will be removed from this device and will no longer be broadcast. Copies already received by others cannot be recalled.</string>
+    <string name="profile_confirm_delete">Delete your profile? All saved information will be removed from this device.</string>
+    <string name="profile_confirm_yes">Yes</string>
+    <string name="profile_cancel">Cancel</string>
+    <string name="profile_saved_hint">Changes are saved on this device immediately.</string>
+    <string name="profile_page_general">General</string>
+    <string name="profile_page_sharing">Sharing options</string>
+    <string name="profile_page_consent">Consent and safety</string>
+    <string name="profile_page_indicator">Page %1$d of %2$d</string>
 </resources>
