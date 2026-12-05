@@ -80,6 +80,9 @@ CONNECT_FAKE_BACKEND=true
   login."*
 - **Fake backend on:** `API_BASE_URL` is not needed; `SUPABASE_URL` and `SUPABASE_ANON_KEY` are.
 - **Secrets:** never put keys or tokens in code, logs or tests. The app never logs tokens.
+- **Environment variables:** every key can also come from an environment variable of the same name
+  (used by CI, which has no `local.properties`). `local.properties` wins if both are set.
+  `CONNECT_FAKE_BACKEND` must be `true` or `false`; any other value fails the build.
 
 ### Build and test
 ```sh
@@ -92,6 +95,25 @@ CONNECT_FAKE_BACKEND=true
 ./gradlew assembleDebug assembleRelease testDebugUnitTest lintDebug assembleDebugAndroidTest
 ```
 Install on a phone with USB debugging: `./gradlew installDebug`.
+
+### Continuous Integration (OSP-94)
+`.github/workflows/ci.yml` runs on every pull request to `main`, on every push to `main`, and on
+manual dispatch. It uses no repository secrets. Job `unit-tests`:
+- JDK 21 (Temurin), Gradle cache and wrapper validation via `gradle/actions/setup-gradle`.
+- Android SDK platform 37 and build-tools 37.0.0 installed with `sdkmanager`.
+- No `local.properties` (the job checks this); `CONNECT_FAKE_BACKEND=true` comes from an environment
+  variable.
+- `./gradlew testDebugUnitTest`. The test report is uploaded when the job fails.
+- Instrumented tests (`connectedDebugAndroidTest`) need a phone or emulator and stay out of CI; run
+  them locally.
+
+### Releases and versioning
+- Versions follow [Semantic Versioning](https://semver.org/). Tags are annotated, use the form
+  `vMAJOR.MINOR.PATCH`, and point at a commit on `main` that passed CI.
+- `versionName` is the tag without the `v`. `versionCode = MAJOR * 10000 + MINOR * 100 + PATCH`.
+- Every tag gets a GitHub Release and an entry in [CHANGELOG.md](CHANGELOG.md).
+- `v0.4.0` is the first tag. It is shared by `connect-backend`, `connect-web` and `connect-mobile`
+  (Jira OSP-94 / VCTL-2).
 
 ### Supabase prerequisite (needed to log in)
 - The hosted Supabase project must have the connect-backend migrations applied (OSP-58 auth schema
@@ -143,6 +165,7 @@ app/src/main/res/xml/network_security_config.xml   cleartextTrafficPermitted="fa
   machine, test plan).
 - [docs/osp-60-contract-assumptions.md](docs/osp-60-contract-assumptions.md): what the app assumes
   about the OSP-60 backend endpoints (handoff note for the backend developer).
+- [CHANGELOG.md](CHANGELOG.md): release notes per version.
 
 ---
 
@@ -222,6 +245,9 @@ CONNECT_FAKE_BACKEND=true
   gereklidir.
 - **Gizli bilgiler:** anahtar veya token'ları asla koda, loglara ya da testlere yazmayın. Uygulama
   token'ları hiçbir zaman loglamaz.
+- **Ortam değişkenleri:** her anahtar aynı adlı bir ortam değişkeninden de okunabilir (CI'da
+  `local.properties` yoktur); ikisi de varsa `local.properties` geçerlidir. `CONNECT_FAKE_BACKEND`
+  yalnızca `true` veya `false` olabilir; başka bir değer derlemeyi durdurur.
 
 ### Derleme ve test
 ```sh
@@ -234,6 +260,25 @@ CONNECT_FAKE_BACKEND=true
 ./gradlew assembleDebug assembleRelease testDebugUnitTest lintDebug assembleDebugAndroidTest
 ```
 USB hata ayıklaması açık bir telefona kurmak için: `./gradlew installDebug`.
+
+### Sürekli entegrasyon (OSP-94)
+`.github/workflows/ci.yml`, `main`'e açılan her pull request'te, `main`'e her push'ta ve elle
+tetiklendiğinde çalışır. Depo secret'ı kullanmaz. `unit-tests` işi:
+- JDK 21 (Temurin); Gradle önbelleği ve wrapper doğrulaması `gradle/actions/setup-gradle` ile.
+- Android SDK platform 37 ve build-tools 37.0.0 `sdkmanager` ile kurulur.
+- `local.properties` yoktur (iş bunu kontrol eder); `CONNECT_FAKE_BACKEND=true` ortam
+  değişkeninden gelir.
+- `./gradlew testDebugUnitTest`. İş başarısız olursa test raporu yüklenir.
+- Cihaz testleri (`connectedDebugAndroidTest`) telefon veya emülatör ister ve CI dışında kalır;
+  yerelde çalıştırın.
+
+### Sürümler ve sürümleme
+- Sürümler [Semantic Versioning](https://semver.org/) kurallarına uyar. Etiketler annotated'dır,
+  `vMAJOR.MINOR.PATCH` biçimindedir ve CI'dan geçmiş bir `main` commit'ini gösterir.
+- `versionName`, etiketin `v` olmadan hâlidir. `versionCode = MAJOR * 10000 + MINOR * 100 + PATCH`.
+- Her etiket için bir GitHub Release ve [CHANGELOG.md](CHANGELOG.md) kaydı oluşturulur.
+- `v0.4.0` ilk etikettir ve `connect-backend`, `connect-web`, `connect-mobile` için ortaktır
+  (Jira OSP-94 / VCTL-2).
 
 ### Supabase ön koşulu (giriş için gerekli)
 - Barındırılan Supabase projesine connect-backend migration'ları uygulanmış olmalıdır (OSP-58 auth
@@ -288,3 +333,4 @@ app/src/main/res/xml/network_security_config.xml   cleartextTrafficPermitted="fa
   makinesi, test planı).
 - [docs/osp-60-contract-assumptions.md](docs/osp-60-contract-assumptions.md): uygulamanın OSP-60
   backend uç noktaları hakkındaki varsayımları (backend geliştiricisine devir notu).
+- [CHANGELOG.md](CHANGELOG.md): sürüm notları.
