@@ -12,7 +12,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -30,10 +34,15 @@ fun RescuerAuthRoute(
     viewModel: RescuerAuthViewModel,
     // OSP-84: mod seçimine dönüş; yalnızca giriş ekranında (LoginIdle) sunulur. null = düğme yok.
     onChangeMode: (() -> Unit)? = null,
+    // OSP-93: görev ekranından açılan bulunan afetzedeler akışı; null = giriş yok.
+    victims: (@Composable (modifier: Modifier, onBack: () -> Unit) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // Afetzede listesi yalnızca kilit açıkken görünür; kilit devreye girerse kapanır (OSP-73).
+    var showVictims by rememberSaveable { mutableStateOf(false) }
     val form by viewModel.form.collectAsStateWithLifecycle()
     val locked by viewModel.locked.collectAsStateWithLifecycle()
+    LaunchedEffect(locked) { if (locked) showVictims = false }
 
     Scaffold { padding ->
         // imePadding: the keyboard must not cover the password field or the Sign in button.
@@ -57,14 +66,19 @@ fun RescuerAuthRoute(
                         modifier = modifier,
                     )
                 } else {
-                    MissionScreen(
-                        grant = s.grant,
-                        expired = s.expired,
-                        onEndMission = viewModel::endMission,
-                        modifier = modifier,
-                        sync = s.sync,
-                        onSignInToUpload = viewModel::signInToUpload,
-                    )
+                    if (showVictims && victims != null) {
+                        victims(modifier) { showVictims = false }
+                    } else {
+                        MissionScreen(
+                            grant = s.grant,
+                            expired = s.expired,
+                            onEndMission = viewModel::endMission,
+                            modifier = modifier,
+                            sync = s.sync,
+                            onSignInToUpload = viewModel::signInToUpload,
+                            onOpenVictims = if (victims != null) ({ showVictims = true }) else null,
+                        )
+                    }
                 }
                 // OSP-76 step 5: Rescuer Mode and PII locked after 403 DEVICE_REVOKED / ACCOUNT_DISABLED.
                 is AuthUiState.Locked -> LockedScreen(
