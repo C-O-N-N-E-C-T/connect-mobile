@@ -7,7 +7,9 @@ import com.connect.mobile.sos.SosEvent
 import com.connect.mobile.sos.SosState
 import com.connect.mobile.util.AppLogger
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 
@@ -35,6 +37,10 @@ class FakeBleAdvertiser : BleAdvertiserPort {
     val startFailures = ArrayDeque<BleFailure?>()
     var setDataFailure: BleFailure? = null
 
+    /** Evre değişimi adımlarının eşzamanlı sonucu (R4/R11: Android'in IAE'si vb.). */
+    var setEnabledFailure: BleFailure? = null
+    var setParamsFailure: BleFailure? = null
+
     val lastGen: Int get() = starts.last().gen
 
     override fun start(generation: Int, params: AdvParams, manufacturerData: ByteArray, callbacks: BleCallbacks): BleFailure? {
@@ -52,12 +58,12 @@ class FakeBleAdvertiser : BleAdvertiserPort {
 
     override fun setEnabled(generation: Int, enabled: Boolean): BleFailure? {
         calls += "enable:$generation:$enabled"
-        return null
+        return setEnabledFailure
     }
 
     override fun setParams(generation: Int, params: AdvParams): BleFailure? {
         calls += "params:$generation:${params.phase}"
-        return null
+        return setParamsFailure
     }
 
     override fun stop(generation: Int): BleFailure? {
@@ -113,10 +119,18 @@ class FakeInputs(var inputs: PacketInputs = PacketInputs.NO_PROFILE) : PacketInp
     var fail = false
     var reads = 0
 
+    /** R2: kapı, aktör iptal edilmeden CancellationException atar (ör. iptal edilmiş bir DataStore kapsamı). */
+    var throwCancellation = false
+
+    /** R2: kapının içinde iç içe `withTimeout` (dıştaki 1 sn'den kısa) dolar. */
+    var nestedTimeoutMs: Long? = null
+
     override suspend fun current(): PacketInputs {
         reads++
         if (delayMs > 0) delay(delayMs)
         if (fail) throw IllegalStateException("profile store broken")
+        if (throwCancellation) throw CancellationException("profile scope cancelled")
+        nestedTimeoutMs?.let { withTimeout(it) { delay(Long.MAX_VALUE) } }
         return inputs
     }
 }
@@ -225,6 +239,7 @@ class BRig(
     var wall: Long = DEFAULT_ACTIVE.startedAtEpochMs,
     attach: Boolean = true,
     broadcastLog: BroadcastLog? = null,
+    buildPacket: ((SosState.SosActive, PacketInputs, Int, Long) -> ByteArray)? = null,
 ) {
     val clock = JumpClock(scope.testScheduler)
     val radio = FakeBleAdvertiser()
@@ -246,6 +261,7 @@ class BRig(
         wallClock = { wall },
         log = AppLogger { logs += it },
         wakeLock = wake,
+        buildPacket = buildPacket ?: { a, i, b, w -> PacketBuilder.build(a, i, b, w).manufacturerData },
     )
 
     init {

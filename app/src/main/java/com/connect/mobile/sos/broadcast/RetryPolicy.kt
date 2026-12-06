@@ -19,7 +19,8 @@ enum class ErrorClass {
 
 /**
  * OSP-88 (K5): hata eşlemesi ve yeniden deneme merdiveni (saf). §12.3 Q5: radyo açıkken yayıncının null
- * olması geçicidir (INTERNAL_ERROR); BluetoothAdapter'ın hiç olmaması kalıcıdır (NOT_SUPPORTED).
+ * olması geçicidir (INTERNAL_ERROR); BluetoothAdapter'ın hiç olmaması kalıcıdır (NOT_SUPPORTED). §12.4 R4:
+ * Android'in eşzamanlı IllegalArgumentException'ı geçicidir (INTERNAL_ERROR).
  */
 object RetryPolicy {
     val LADDER_MS = longArrayOf(5_000L, 15_000L, 60_000L)
@@ -37,8 +38,9 @@ object RetryPolicy {
         BleFailure.NoAdvertiser -> AdvertisingError.INTERNAL_ERROR
         BleFailure.RadioNotOn, BleFailure.IllegalState -> AdvertisingError.BLUETOOTH_OFF
         BleFailure.PermissionDenied -> AdvertisingError.PERMISSION_MISSING
-        BleFailure.IllegalArgument -> AdvertisingError.DATA_TOO_LARGE
-        BleFailure.Watchdog, BleFailure.Other -> AdvertisingError.INTERNAL_ERROR
+        // Review R4: Android'in IllegalArgumentException'ı (boyut dışında da atılır: geri çağrı zaten bağlı, OEM
+        // parametre reddi) geçicidir; gerçek boyut aşımını yayıncı Android'e gitmeden kendisi yakalar (kalıcı).
+        BleFailure.IllegalArgument, BleFailure.Watchdog, BleFailure.Other -> AdvertisingError.INTERNAL_ERROR
     }
 
     fun classify(e: AdvertisingError): ErrorClass = when (e) {

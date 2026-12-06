@@ -40,7 +40,7 @@ sealed interface BleFailure {
     /** Ön denetimde izin yok ya da SecurityException. */
     data object PermissionDenied : BleFailure
 
-    /** IllegalArgumentException (ör. "Legacy advertising data too big"). */
+    /** IllegalArgumentException (ör. "Legacy advertising data too big", OEM parametre reddi); geçici (R4). */
     data object IllegalArgument : BleFailure
 
     /** IllegalStateException (adaptör açık değil). */

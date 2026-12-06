@@ -31,8 +31,16 @@ class RetryPolicyTest {
         assertEquals(ErrorClass.TRANSIENT, RetryPolicy.classify(map(BleFailure.NoAdvertiser)))
     }
 
-    @Test fun illegalArgumentIsDataTooLarge() {
-        assertEquals(AdvertisingError.DATA_TOO_LARGE, map(BleFailure.IllegalArgument))
+    /** Review R4: Android'in IAE'si geçicidir (merdiven); gerçek boyut aşımını yayıncı kendisi yakalar. */
+    @Test fun illegalArgumentIsTransientInternalError() {
+        assertEquals(AdvertisingError.INTERNAL_ERROR, map(BleFailure.IllegalArgument))
+        assertEquals(ErrorClass.TRANSIENT, RetryPolicy.classify(map(BleFailure.IllegalArgument)))
+        assertEquals(5_000L, RetryPolicy.ladderDelayMs(ErrorClass.TRANSIENT, 1))
+    }
+
+    /** K5: geri çağrının DATA_TOO_LARGE durumu kalıcı kalır (yalnızca eşzamanlı IAE geçicidir). */
+    @Test fun dataTooLargeStatusStaysPermanent() {
+        assertEquals(ErrorClass.PERMANENT, RetryPolicy.classify(status(BleStatus.DATA_TOO_LARGE)))
     }
 
     @Test fun illegalStateIsBluetoothOff() {

@@ -869,4 +869,184 @@ class BleSosBroadcasterTest {
         assertTrue(rig.logs.none { it.contains(hex, ignoreCase = true) })
         assertTrue(rig.logs.none { it.contains("headcount") || it.contains("consent") })
     }
+
+    // ---- review R2: aktör asla ölmez --------------------------------------------------------------------
+
+    /** Aktör hâlâ çalışıyor mu: stop yeni bir radyo çağrısı üretmeli. */
+    private fun TestScope.assertActorAlive(rig: BRig) {
+        val stopsBefore = rig.radio.stops.size
+        rig.broadcaster.stop()
+        runCurrent()
+        assertTrue("actor dead", rig.radio.stops.size > stopsBefore || rig.log.named("stopped").isNotEmpty())
+        assertTrue(rig.log.named("stop").isNotEmpty())
+    }
+
+    @Test fun cancellationFromInputsIsAnInputFailureAndActorSurvives() = runTest {
+        val rig = BRig(this)
+        rig.inputs.inputs = PacketInputs(3, fullHealth)
+        rig.inputs.throwCancellation = true
+        started(rig)
+        val p = decode(rig.radio.starts.single().data)
+        assertEquals(HealthInfo.NONE, p.health)
+        assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+        // Sonraki güncelleme de işlenir (aktör yaşıyor).
+        update(rig, rig.active.copy(seq = 1))
+        assertEquals(1, rig.radio.dataSets.size)
+        assertActorAlive(rig)
+    }
+
+    @Test fun nestedTimeoutInsideInputsIsAnInputFailureAndActorSurvives() = runTest {
+        val rig = BRig(this)
+        rig.controller.echoHeartbeat = false
+        rig.inputs.nestedTimeoutMs = 100L
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        advance(100L)
+        assertEquals(HealthInfo.NONE, decode(rig.radio.starts.single().data).health)
+        rig.radio.completeStart()
+        runCurrent()
+        // Kalp atışı güncellemesinde de aynı hata: aktör durmaz, kısa kalp atışı sürer.
+        advance(BleSosBroadcaster.DEGRADED_HEARTBEAT_MS)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+        update(rig, rig.active.copy(seq = 1))
+        advance(100L)
+        assertEquals(1, rig.radio.dataSets.size)
+        assertActorAlive(rig)
+    }
+
+    @Test fun buildExceptionAtStartReportsErrorKeepsHeartbeatAndRecovers() = runTest {
+        var failNext = 1
+        val rig = BRig(this, buildPacket = { a, i, b, w ->
+            if (failNext-- > 0) throw IllegalStateException("codec bug")
+            PacketBuilder.build(a, i, b, w).manufacturerData
+        })
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertTrue(rig.radio.starts.isEmpty())
+        assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+        assertTrue(rig.log.events.contains("error sid=${rig.active.sessionId} seq=0 err=INTERNAL_ERROR op=build"))
+        // Kurulamayan paket kalıcı hata değildir; kalp atışı (30 sn) yeni seq ile yeniden kurar ve dener.
+        advance(BleSosBroadcaster.DEGRADED_HEARTBEAT_MS)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+        assertEquals(1, decode(rig.radio.starts.single().data).seqNum)
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+    }
+
+    // ---- review R3: kurma hatası kalıcı değildir -----------------------------------------------------
+
+    @Test fun buildFailureWhileLiveKeepsOldBytesAndIsNotPermanent() = runTest {
+        var fail = false
+        val rig = BRig(this, buildPacket = { a, i, b, w ->
+            if (fail) throw IllegalArgumentException("bad seq")
+            PacketBuilder.build(a, i, b, w).manufacturerData
+        })
+        started(rig)
+        val gen = rig.radio.lastGen
+        fail = true
+        update(rig, rig.active.copy(seq = 1))
+        assertTrue(rig.radio.dataSets.isEmpty())
+        assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+        assertTrue(rig.radio.stops.isEmpty())
+        // BT kapanınca yine bildirilir ve açılınca yeniden kurulur (kalıcı sayılsaydı ikisi de olmazdı).
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        assertEquals(AdvertisingError.BLUETOOTH_OFF, rig.controller.failures().last())
+        assertTrue(rig.log.events.contains("interrupted sid=${rig.active.sessionId} seq=1"))
+        assertEquals(listOf(gen), rig.radio.stops)
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        assertEquals(2, rig.radio.starts.size)
+        // Önceki geçerli baytlar (seq 0) yeniden yayınlanır.
+        assertEquals(0, decode(rig.radio.starts.last().data).seqNum)
+    }
+
+    @Test fun buildFailureIsClearedByTheNextSuccessfulDataOp() = runTest {
+        var fail = false
+        val rig = BRig(this, buildPacket = { a, i, b, w ->
+            if (fail) throw IllegalArgumentException("bad seq")
+            PacketBuilder.build(a, i, b, w).manufacturerData
+        })
+        started(rig)
+        fail = true
+        update(rig, rig.active.copy(seq = 1))
+        fail = false
+        update(rig, rig.active.copy(seq = 2))
+        assertEquals(2, decode(rig.radio.dataSets.single().second).seqNum)
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals(
+            listOf(SosEvent.AdvertisingStarted, SosEvent.AdvertisingFailed(AdvertisingError.INTERNAL_ERROR), SosEvent.AdvertisingStarted),
+            rig.controller.events,
+        )
+        // Sonraki başarılı güncelleme tekrar AdvertisingStarted göndermez.
+        update(rig, rig.active.copy(seq = 3))
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals(2, rig.controller.count(SosEvent.AdvertisingStarted))
+    }
+
+    // ---- review R4: boyut denetimi bizde; Android'in IAE'si geçici ----------------------------------
+
+    @Test fun oversizedPacketIsPermanentDataTooLargeWithoutAndroidCall() = runTest {
+        // 4 bayt üretici AD başlığı + 28 = 32 > 31.
+        val rig = BRig(this, buildPacket = { _, _, _, _ -> ByteArray(28) })
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertTrue(rig.radio.calls.isEmpty())
+        assertEquals(listOf(AdvertisingError.DATA_TOO_LARGE), rig.controller.failures())
+        assertTrue(rig.log.events.contains("error sid=${rig.active.sessionId} seq=0 err=DATA_TOO_LARGE op=build"))
+        advance(hb)
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        assertTrue(rig.radio.starts.isEmpty())
+    }
+
+    @Test fun packetOfExactly31BytesIsSentToAndroid() = runTest {
+        val rig = BRig(this, buildPacket = { _, _, _, _ -> ByteArray(27) })
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertEquals(27, rig.radio.starts.single().data.size)
+        assertTrue(rig.controller.failures().isEmpty())
+    }
+
+    @Test fun illegalArgumentFromStartFollowsTransientLadder() = runTest {
+        val rig = BRig(this)
+        rig.radio.startFailures += BleFailure.IllegalArgument
+        started(rig, complete = false)
+        assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+        advance(RetryPolicy.LADDER_MS[0] - 1)
+        assertEquals(1, rig.radio.starts.size)
+        advance(1)
+        assertEquals(2, rig.radio.starts.size)
+    }
+
+    @Test fun illegalArgumentFromParamsDuringPhaseChangeIsTransient() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        val gen = rig.radio.lastGen
+        rig.radio.setParamsFailure = BleFailure.IllegalArgument
+        advance(tenMin)
+        rig.radio.completeEnabled(false)
+        runCurrent()
+        assertEquals(AdvertisingError.INTERNAL_ERROR, rig.controller.failures().last())
+        assertEquals(listOf(gen), rig.radio.stops)
+        rig.radio.setParamsFailure = null
+        advance(RetryPolicy.LADDER_MS[0])
+        assertEquals(2, rig.radio.starts.size)
+        assertEquals(AdvPhase.BALANCED, rig.radio.starts.last().params.phase)
+    }
+
+    @Test fun illegalArgumentFromSetDataIsTransient() = runTest {
+        val rig = started()
+        rig.radio.setDataFailure = BleFailure.IllegalArgument
+        update(rig, rig.active.copy(seq = 1))
+        assertEquals(AdvertisingError.INTERNAL_ERROR, rig.controller.failures().last())
+        rig.radio.setDataFailure = null
+        advance(RetryPolicy.LADDER_MS[0])
+        assertEquals(1, decode(rig.radio.starts.last().data).seqNum)
+    }
 }

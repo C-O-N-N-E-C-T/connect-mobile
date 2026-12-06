@@ -12,7 +12,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.EnumMap
@@ -53,6 +55,10 @@ class BleSosBroadcaster(
     private val log: AppLogger,
     private val wakeLock: BroadcastWakeLock,
     private val txPowerLevel: Int = TX_POWER_HIGH_DBM,
+    /** Paket kurucu (sid/seq, girdiler, pil, duvar saati → üretici verisi); testler hata ve boyut için değiştirir. */
+    private val buildPacket: (SosState.SosActive, PacketInputs, Int, Long) -> ByteArray = { active, inputs, bat, wall ->
+        PacketBuilder.build(active, inputs, bat, wall).manufacturerData
+    },
 ) : SosBroadcaster {
 
     private sealed interface Cmd {
@@ -108,6 +114,9 @@ class BleSosBroadcaster(
         var heartbeatDue = 0L
         var heartbeatFired: Pair<Long, Long>? = null
         var disabledAt = 0L
+
+        /** R3: son paket kurulamadı (kalıcı hata değil); sonraki başarılı yayın işlemi AdvertisingStarted gönderir. */
+        var buildFailed = false
     }
 
     private data class PendingStop(val gen: Int, val sid: Long)
@@ -191,7 +200,10 @@ class BleSosBroadcaster(
                 is Cmd.TimerFired -> onTimer(cmd.kind, cmd.token)
             }
         } catch (e: CancellationException) {
-            throw e
+            // R2: yalnızca aktörün KENDİ kapsamı iptal edildiyse yukarı atılır (ensureActive atar); başka bir
+            // iptal (ör. kapının içindeki iç içe zaman aşımı) bir komut hatasıdır ve aktörü durdurmaz.
+            currentCoroutineContext().ensureActive()
+            log.debug("sos broadcast command failed: ${e.javaClass.simpleName}")
         } catch (e: Exception) {
             // Bir komutun beklenmeyen hatası aktörü durdurmaz.
             log.debug("sos broadcast command failed: ${e.javaClass.simpleName}")
@@ -269,11 +281,13 @@ class BleSosBroadcaster(
         val bat = readBattery(s)
         decidePhase(s, bat)
         broadcastLog.start(active.sessionId, active.seq, s.phase, bat)
+        // R2: kalp atışı paket kurulmadan ÖNCE kurulur; kurma ne olursa olsun K5 temposu sürer.
+        armHeartbeat(s, degraded = false)
+        if (el - anchor < IntervalPolicy.FIRST_PHASE_MS) arm(TimerKind.PHASE, anchor + IntervalPolicy.FIRST_PHASE_MS)
         val degraded = buildBytes(s, active, bat)
         log.debug("sos broadcast start sid=${active.sessionId} seq=${active.seq} phase=${s.phase} radio=${s.radio}")
-        armHeartbeat(s, degraded)
-        if (el - anchor < IntervalPolicy.FIRST_PHASE_MS) arm(TimerKind.PHASE, anchor + IntervalPolicy.FIRST_PHASE_MS)
-        if (s.bytes == null) return
+        if (degraded) armHeartbeat(s, degraded = true)
+        if (s.bytes == null || isPermanent(s)) return
         when (s.radio) {
             // Q5: adaptör hiç yoksa denemenin sonucu kalıcı NOT_SUPPORTED olur.
             RadioState.ON, RadioState.NO_ADAPTER -> attemptStart(s)
@@ -293,8 +307,9 @@ class BleSosBroadcaster(
         val hb = s.heartbeatFired
         s.heartbeatFired = null
         val bat = readBattery(s)
+        armHeartbeat(s, degraded = false)
         val degraded = buildBytes(s, active, bat)
-        armHeartbeat(s, degraded)
+        if (degraded) armHeartbeat(s, degraded = true)
         decidePhase(s, bat)
         val note = UpdateNote(heartbeat = hb != null, lateMs = hb?.let { it.second - it.first }, bat = bat)
         when (s.set) {
@@ -411,6 +426,7 @@ class BleSosBroadcaster(
         s.airPhase = set.phase
         s.failures = 0
         s.error = null
+        s.buildFailed = false
         cancel(TimerKind.RETRY)
         sink(SosEvent.AdvertisingStarted)
         if (!s.everOnAir) {
@@ -474,6 +490,11 @@ class BleSosBroadcaster(
         val note = s.pendingNote
         s.pendingNote = null
         broadcastLog.update(key.sid, key.seq, s.airPhase ?: s.phase, note?.bat, onAir = true, note?.heartbeat == true, note?.lateMs)
+        if (s.buildFailed) {
+            // R3: kurulamayan paketten sonra güncel paket yayında; arayüzdeki hata kalkar.
+            s.buildFailed = false
+            sink(SosEvent.AdvertisingStarted)
+        }
         continuePending(s)
     }
 
@@ -679,13 +700,19 @@ class BleSosBroadcaster(
 
     /**
      * E3: (sid, seq) için baytlar bir kez kurulur. K3 kapısı en çok 1 sn beklenir; zaman aşımı ya da hata
-     * sağlığı HİÇ göndermez (AC-27) ve kişi sayısı için son bilineni kullanır. Dönen değer: girdi alınamadı.
+     * sağlığı HİÇ göndermez (AC-27) ve kişi sayısı için son bilineni kullanır. Dönen değer: girdi alınamadı ya
+     * da paket kurulamadı (kalp atışı 30 sn'ye iner; her kalp atışı yeni seq ile yeniden kurar).
+     *
+     * R2: kapının fırlattığı iptal (ör. iç içe `withTimeout`) aktörün kendisi iptal edilmedikçe girdi hatasıdır.
+     * R3: kurma hatası (her istisna) kalıcı hata yapılmaz; [onBuildFailed]. R4: Android'den önce boyut denetimi;
+     * 31 baytı aşan veri kalıcı DATA_TOO_LARGE'dır.
      */
     private suspend fun buildBytes(s: Session, active: SosState.SosActive, bat: Int?): Boolean {
         val read = try {
             withTimeoutOrNull(INPUTS_TIMEOUT_MS) { inputs.current() }
         } catch (e: CancellationException) {
-            throw e
+            currentCoroutineContext().ensureActive()
+            null
         } catch (e: Exception) {
             null
         }
@@ -697,17 +724,34 @@ class BleSosBroadcaster(
             log.debug("sos broadcast inputs unavailable; health omitted")
             PacketInputs(headcount = s.lastHeadcount ?: 1, health = HealthInfo.NONE)
         }
-        try {
+        val data = try {
             // Q4: okunamayan pil = bu oturumdaki son iyi değer, yoksa 0.
-            val built = PacketBuilder.build(active, packetInputs, bat ?: s.lastGoodBattery ?: 0, wallClock())
-            s.bytes = built.manufacturerData
-            s.bytesKey = Key(active.sessionId, active.seq)
-        } catch (e: IllegalArgumentException) {
-            // Programlama hatası (ör. geçersiz sid/seq): yayındaki önceki baytlar kalır.
-            log.debug("sos broadcast packet build failed")
-            recordError(s, AdvertisingError.DATA_TOO_LARGE, LogOp.BUILD)
+            buildPacket(active, packetInputs, bat ?: s.lastGoodBattery ?: 0, wallClock())
+        } catch (e: Exception) {
+            onBuildFailed(s, e)
+            return true
         }
+        if (!LegacyAdvertisement.fits(data)) {
+            // R4: Android'e hiç gitmez; kalıcı. Set (varsa) kaldırılır, oturum tutarlı biçimde kalıcı hatadadır.
+            log.debug("sos broadcast packet too large: ${data.size} bytes")
+            fail(s, AdvertisingError.DATA_TOO_LARGE, LogOp.BUILD, stopSet = true)
+            return degraded
+        }
+        s.bytes = data
+        s.bytesKey = Key(active.sessionId, active.seq)
         return degraded
+    }
+
+    /**
+     * R3: programlama hatası (ör. geçersiz sid/seq). Önceki baytlar (varsa) yayında/önbellekte kalır; oturum
+     * kalıcı hataya geçmez, merdiven kurulmaz (yeniden kurma yalnızca yeni (sid, seq) ile olur: kalp atışı).
+     * Başka bir hata gösterilmiyorsa INTERNAL_ERROR bildirilir; sessiz oturum kalmaz.
+     */
+    private fun onBuildFailed(s: Session, e: Exception) {
+        log.debug("sos broadcast packet build failed: ${e.javaClass.simpleName}")
+        s.buildFailed = true
+        broadcastLog.error(s.current.sessionId, s.current.seq, AdvertisingError.INTERNAL_ERROR, LogOp.BUILD)
+        if (s.error == null) sink(SosEvent.AdvertisingFailed(AdvertisingError.INTERNAL_ERROR))
     }
 
     private fun readBattery(s: Session): Int? {
