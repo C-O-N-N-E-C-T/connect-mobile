@@ -335,6 +335,31 @@ class SosReducerTest {
         }
     }
 
+    /** Review R9: servis yokken araya giren BLUETOOTH_OFF ve ardından gelen AdvertisingStarted hatayı silmez. */
+    @Test fun permissionMissingSurvivesBluetoothOffThenStartedWhileHostIsDown() {
+        val down = R.ctx(hostRunning = false)
+        AdvertisingError.entries.forEach { err ->
+            val failed = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingFailed(err), down)
+            assertEquals("$err", permissionMissing, failed.next)
+            assertFalse(failed.persist)
+            assertTrue(failed.effects.isEmpty())
+        }
+        val off = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF), down).next
+        val on = SosReducer.reduce(off, SosEvent.AdvertisingStarted, down)
+        assertEquals(permissionMissing, on.next)
+    }
+
+    @Test fun otherErrorReplacesPermissionMissingWhileHostRuns() {
+        val t = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF), R.ctx(hostRunning = true))
+        assertEquals(AdvertisingError.BLUETOOTH_OFF, (t.next.state as SosState.SosActive).advertisingError)
+    }
+
+    @Test fun errorsStillReplaceEachOtherWhileHostIsDown() {
+        val m = SosMachine(R.active.copy(advertisingError = AdvertisingError.BLUETOOTH_OFF), true)
+        val t = SosReducer.reduce(m, SosEvent.AdvertisingFailed(AdvertisingError.INTERNAL_ERROR), R.ctx(hostRunning = false))
+        assertEquals(AdvertisingError.INTERNAL_ERROR, (t.next.state as SosState.SosActive).advertisingError)
+    }
+
     @Test fun hostStartedClearsPermissionMissingAndEnsuresBroadcastWithSameSessionAndSeq() {
         val t = SosReducer.hostStarted(permissionMissing)
         assertEquals(R.ACTIVE, t.next)

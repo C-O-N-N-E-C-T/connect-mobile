@@ -581,4 +581,30 @@ class StandbySosControllerTest {
         assertEquals(listOf(2), rig.broadcaster.heartbeatSeqs)
         assertEquals(listOf("broadcast.update:seq=1", "broadcast.update:seq=2"), rig.calls.list.filter { it.startsWith("broadcast.update") })
     }
+
+    /**
+     * Review R9: servis yokken BT kapanıp açılsa da PERMISSION_MISSING ekranda kalır; servis başlayınca kalkar ve
+     * AYNI sessionId/seq ile BroadcastStart istenir (Q2 c).
+     */
+    @Test fun permissionMissingSurvivesBluetoothToggleWhileHostIsDown() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        step(rig, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF))
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        step(rig, SosEvent.AdvertisingStarted)
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        val before = rig.active()
+        rig.calls.clear()
+        rig.host.running = true
+        rig.controller.onHostStarted()
+        runCurrent()
+        assertNull(rig.active().advertisingError)
+        assertEquals(listOf("broadcast.start:seq=${before.seq}"), rig.calls.list)
+        assertEquals(before.copy(advertisingError = null), rig.broadcaster.started.last())
+        // Servis çalışırken BT hatası yine gösterilir.
+        step(rig, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF))
+        assertEquals(AdvertisingError.BLUETOOTH_OFF, rig.active().advertisingError)
+    }
 }

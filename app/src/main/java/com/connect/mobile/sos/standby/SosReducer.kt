@@ -73,8 +73,13 @@ object SosReducer {
             } else {
                 ignored(m, e)
             }
+            // OSP-88 review R9: servis yokken PERMISSION_MISSING başka bir yayın hatasıyla da ezilmez (yoksa araya
+            // giren BLUETOOTH_OFF'tan sonraki AdvertisingStarted, servis hâlâ yokken hatayı silerdi). Servis
+            // başlayınca hostStarted siler ve BroadcastStart ister; #9 gerçek hatasını o anda yeniden bildirir.
             is SosEvent.AdvertisingFailed -> if (s is SosState.SosActive) {
-                Transition(m.copy(state = s.copy(advertisingError = e.error)), emptyList(), persist = false, ignored = false)
+                val keep = s.advertisingError == AdvertisingError.PERMISSION_MISSING && !ctx.hostRunning
+                val next = if (keep) s else s.copy(advertisingError = e.error)
+                Transition(m.copy(state = next), emptyList(), persist = false, ignored = false)
             } else {
                 ignored(m, e)
             }
