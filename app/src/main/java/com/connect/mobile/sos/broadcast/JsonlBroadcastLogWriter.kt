@@ -80,8 +80,13 @@ class JsonlBroadcastLogWriter(
 
     private fun rotate(current: File) {
         val previous = File(dir, FILE_NAME + ROTATED_SUFFIX)
-        if (previous.exists() && !previous.delete()) throw IOException("cannot delete rotated log")
-        if (!current.renameTo(previous)) throw IOException("cannot rotate log")
+        val rotated = (!previous.exists() || previous.delete()) && current.renameTo(previous)
+        if (rotated) return
+        // Review R15: `.1` silinemiyor ya da ad değiştirilemiyorsa her sonraki yazma da düşerdi ve günlük süreç
+        // boyunca dururdu. Son çare: güncel dosya boşaltılır (eski satırlar kaybolur, 2 dosya / ~2 MiB sınırı
+        // korunur). Boşaltma da başarısızsa IOException → kayıt düşer, sonraki kayıt yeniden dener.
+        log.debug("broadcast log rotation failed; current file truncated")
+        FileOutputStream(current, false).use { }
     }
 
     companion object {

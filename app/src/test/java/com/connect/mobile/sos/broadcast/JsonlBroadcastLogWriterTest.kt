@@ -107,4 +107,23 @@ class JsonlBroadcastLogWriterTest {
         assertEquals(1_048_576L, JsonlBroadcastLogWriter.MAX_BYTES)
         assertEquals("broadcast_log.jsonl", JsonlBroadcastLogWriter.FILE_NAME)
     }
+
+    /** Review R15: `.1` silinemezse güncel dosya boşaltılır; günlük durmaz, sınır aşılmaz. */
+    @Test fun failedRotationTruncatesCurrentFileAndLoggingContinues() = runTest {
+        val dir = tmp.newFolder()
+        // `.1` boş olmayan bir klasör: File.delete() başarısız olur.
+        File(rotated(dir), "blocker").apply { parentFile!!.mkdirs(); writeText("x") }
+        val w = writer(dir)
+        val size = line(0).length + 1
+        val fit = (1_024 / size)
+        repeat(fit) { w.append(line(it)) }
+        runCurrent()
+        w.append(line(99))
+        w.append(line(100))
+        runCurrent()
+        assertEquals(listOf(line(99), line(100)), current(dir).readLines())
+        assertTrue(current(dir).length() <= 1_024L)
+        assertTrue(logs.any { it.contains("rotation failed; current file truncated") })
+        assertTrue(rotated(dir).isDirectory)
+    }
 }
