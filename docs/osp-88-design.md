@@ -768,7 +768,14 @@ enforces this (§7.1).
 - **Wake locks on the start path (R1).** On countdown expiry the countdown lock is kept until the controller sees
   the first `AdvertisingStarted`/`AdvertisingFailed`. The broadcaster holds its own lock from the moment it handles
   `Start` until the start callback (or watchdog). So from expiry to "on air" there is no instant without a wake
-  lock (tested in `ControllerBroadcasterIntegrationTest`).
+  lock. `ControllerBroadcasterIntegrationTest` checks the lock state right after expiry (both held) and after
+  on-air (both released); continuity in between holds by construction (the controller releases only on the
+  broadcaster's result event).
+- **Limits (R1).** After a failed first attempt both locks are released (never held between operations), and the
+  5 s / 15 s / 60 s ladder timer does not wake the CPU, so a retry on a locked phone can be late until the next
+  CPU wake (§9, Q3). `ManualSos` from Countdown (screen on, user present) and a SosActive restore after process
+  death have no lock on the controller → broadcaster hop; the broadcaster's own lock starts when it handles
+  `Start`.
 - **Stop path.** `StopSos` (hold-to-stop, [87D C3]; `ImOk` only acts in Countdown) → reducer → persist →
   `broadcaster.stop()` → `stopAdvertisingSet(cb)` → `onAdvertisingSetStopped`.
 - **Logcat markers** (tag `CONNECT`, debug only, D19):
@@ -957,7 +964,7 @@ internal fun bleStatusOf(code: Int): BleStatus                                  
 |---|---|
 | `sos/standby/StandbyModule.kt` | Build `BleSosBroadcaster` (with the Android adapters, `JsonlBroadcastLog(JsonlBroadcastLogWriter(appContext.filesDir, …))`, `PacketInputsSource.NO_PROFILE`) in place of `LoggingSosBroadcaster`. After the controller is constructed: `broadcaster.attach(controller::send)`. Imports updated. `createController` signature unchanged |
 | `sos/broadcast/LoggingSosBroadcaster.kt` | Deleted |
-| `sos/standby/Ports.kt:63` | KDoc only: "OSP-88'de BleSosBroadcaster uygular". **The `SosBroadcaster` interface is unchanged**: start/update/stop with `SosActive` is enough, and results flow back through `send()` (§3.4) |
+| `sos/standby/Ports.kt:63` | KDoc only: "OSP-88'de BleSosBroadcaster uygular". **The `SosBroadcaster` interface is unchanged**: start/update/stop with `SosActive` is enough, and results flow back through `send()` (§3.4). *Amended by review fix R12 (§12.4): one default method `heartbeatUpdate(active) = update(active)`.* |
 | `sos/standby/StandbySosController.kt:163` | Comment only: `LoggingSosBroadcaster` → `BleSosBroadcaster` |
 | `readiness/system/AndroidReadinessProbe.kt:148–157` | `radioState(adapter)` body → `radioStateOf(adapter.state)` inside the existing `try/catch`. Behaviour unchanged (`AndroidReadinessProbe` has no JVM test; covered by the new `BluetoothRadioStatesTest` and existing readiness tests) |
 | `readiness/system/BluetoothRadioStates.kt` | New (shared mapping) |
@@ -1274,7 +1281,7 @@ Checkpoints (commands run in `connect-mobile/`):
   → §1.2, §9
 
 ### 12.2 Design choices made in this note (within K1–K8; the user may override)
-- **E1** `SosBroadcaster` is unchanged. Results flow back via `controller.send()`, and the sink is attached after
+- **E1** `SosBroadcaster` is unchanged (amended by §12.4 R12: one default method `heartbeatUpdate`). Results flow back via `controller.send()`, and the sink is attached after
   construction (§3.5).
 - **E2** The broadcaster is its own single-writer actor with generation tokens and one op in flight per set (§3.3,
   §3.6).

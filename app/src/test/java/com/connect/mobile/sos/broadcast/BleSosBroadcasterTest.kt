@@ -1034,6 +1034,8 @@ class BleSosBroadcasterTest {
         runCurrent()
         assertEquals(AdvertisingError.INTERNAL_ERROR, rig.controller.failures().last())
         assertEquals(listOf(gen), rig.radio.stops)
+        // R1 b: zincirin ortasındaki eşzamanlı hata da kilidi bırakır.
+        assertFalse(rig.wake.held)
         rig.radio.setParamsFailure = null
         advance(RetryPolicy.LADDER_MS[0])
         assertEquals(2, rig.radio.starts.size)
