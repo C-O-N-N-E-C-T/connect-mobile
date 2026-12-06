@@ -11,8 +11,9 @@ import android.bluetooth.le.PeriodicAdvertisingParameters
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import androidx.core.content.ContextCompat
-import com.connect.mobile.protocol.SosProtocol
 import com.connect.mobile.readiness.RadioState
 import com.connect.mobile.readiness.ReadinessPermissions
 import com.connect.mobile.readiness.system.radioStateOf
@@ -21,21 +22,27 @@ import com.connect.mobile.sos.broadcast.BleAdvertiserPort
 import com.connect.mobile.sos.broadcast.BleCallbacks
 import com.connect.mobile.sos.broadcast.BleFailure
 import com.connect.mobile.sos.broadcast.BleStatus
+import com.connect.mobile.sos.broadcast.LegacyAdvertisement
 import com.connect.mobile.util.AppLogger
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * OSP-88 (#9): `AdvertisingSet` sarmalayıcısı (tasarım §4.1, §4.6.3). Her kuşak için ayrı bir
- * [AdvertisingSetCallback]; geri çağrılar ana iş parçacığında gelir (Handler'sız aşırı yükleme) ve yalnızca yayıncının
- * kuyruğuna aktarılır. Kuşak tablosu ana iş parçacığında yazılıp yayıncı aktöründe okunduğu için eşzamanlı
- * haritadır. Hiçbir yöntem istisna atmaz: her SDK çağrısının istisnası [BleFailure]'a çevrilir.
+ * [AdvertisingSetCallback]; geri çağrılar süreç boyu tek, adanmış bir BLE iş parçacığında ([HandlerThread]) gelir
+ * (review R13: ana iş parçacığındaki takılma işlem bekçisini tetiklemesin) ve yalnızca yayıncının kuyruğuna
+ * aktarılır. Kuşak tablosu o iş parçacığında yazılıp yayıncı aktöründe okunduğu için eşzamanlıdır. Hiçbir yöntem
+ * istisna atmaz: her SDK çağrısının istisnası [BleFailure]'a çevrilir.
  *
- * Set her zaman legacy, bağlanılamaz ve taranamazdır; ad ve TX gücü reklama eklenmez. Yük baytları asla
- * loglanmaz.
+ * Set her zaman legacy, bağlanılamaz ve taranamazdır; ad ve TX gücü reklama eklenmez ([LegacyAdvertisement]
+ * tanımı alan alan uygulanır). Kararlar `BleAdvertiserRules.kt`'de saftır (JVM testli). Yük baytları asla loglanmaz.
  */
 class AndroidBleAdvertiser(context: Context, private val log: AppLogger) : BleAdvertiserPort {
     private val appContext = context.applicationContext
-    private val sets = ConcurrentHashMap<Int, SetCallback>()
+    private val sets = GenerationTable<SetCallback>()
+
+    /** R13: ilk start'ta kurulur ve süreç boyunca yaşar (tek örnek, StandbyModule). */
+    private val callbackHandler: Handler by lazy {
+        Handler(HandlerThread(CALLBACK_THREAD).apply { start() }.looper)
+    }
 
     private inner class SetCallback(val generation: Int, val callbacks: BleCallbacks) : AdvertisingSetCallback() {
         @Volatile var set: AdvertisingSet? = null
@@ -70,27 +77,26 @@ class AndroidBleAdvertiser(context: Context, private val log: AppLogger) : BleAd
     }
 
     override fun start(generation: Int, params: AdvParams, manufacturerData: ByteArray, callbacks: BleCallbacks): BleFailure? {
-        val adapter = try {
-            appContext.getSystemService(BluetoothManager::class.java)?.adapter
-        } catch (e: RuntimeException) {
-            return BleFailure.Other
-        } ?: return BleFailure.NoAdapter
-        if (!radioOn(adapter)) return BleFailure.RadioNotOn
-        if (!advertisePermissionGranted()) return BleFailure.PermissionDenied
-        val advertiser = try {
-            adapter.bluetoothLeAdvertiser
-        } catch (e: SecurityException) {
-            return BleFailure.PermissionDenied
-        } catch (e: RuntimeException) {
-            null
-        }
-        // Q5: radyo açıkken null yayıncı geçicidir; radyo arada kapandıysa BLUETOOTH_OFF (AndroidReadinessProbe deseni).
-        if (advertiser == null) return if (radioOn(adapter)) BleFailure.NoAdvertiser else BleFailure.RadioNotOn
-        prune(generation)
+        var adapter: BluetoothAdapter? = null
+        var advertiser: BluetoothLeAdvertiser? = null
+        // Q5 ve izin sırası startPreflight'ta (saf, test edilir); burada yalnızca Android okumaları verilir.
+        startPreflight(
+            adapterPresent = {
+                adapter = appContext.getSystemService(BluetoothManager::class.java)?.adapter
+                adapter != null
+            },
+            radioOn = { adapter?.let(::radioOn) == true },
+            permissionGranted = ::advertisePermissionGranted,
+            advertiserPresent = {
+                advertiser = adapter?.bluetoothLeAdvertiser
+                advertiser != null
+            },
+        )?.let { return it }
+        val le = advertiser ?: return BleFailure.Other
         val callback = SetCallback(generation, callbacks)
-        sets[generation] = callback
+        sets.put(generation, callback)
         val failure = try {
-            advertiser.startAdvertisingSet(
+            le.startAdvertisingSet(
                 parameters(params),
                 advertiseData(manufacturerData),
                 null as AdvertiseData?,
@@ -98,15 +104,16 @@ class AndroidBleAdvertiser(context: Context, private val log: AppLogger) : BleAd
                 null as AdvertiseData?,
                 0,
                 0,
-                // Handler'sız aşırı yükleme: platform geri çağrıları ana döngüye (main looper) gönderir. Açık bir
-                // null Handler verilmez; platform ona doğrudan post edeceği için geri çağrılar hiç gelmeyebilir.
                 callback,
+                // R13: Handler'lı aşırı yükleme, adanmış BLE iş parçacığıyla. Asla null verilmez (platform doğrudan
+                // post eder). 88.7'deki Handler'sız aşırı yükleme ana döngüye gönderiyordu.
+                callbackHandler,
             )
             null
         } catch (e: SecurityException) {
             BleFailure.PermissionDenied
         } catch (e: RuntimeException) {
-            failureOf(e)
+            bleFailureOf(e)
         }
         if (failure != null) sets.remove(generation, callback)
         return failure
@@ -120,7 +127,7 @@ class AndroidBleAdvertiser(context: Context, private val log: AppLogger) : BleAd
         } catch (e: SecurityException) {
             BleFailure.PermissionDenied
         } catch (e: RuntimeException) {
-            failureOf(e)
+            bleFailureOf(e)
         }
     }
 
@@ -132,7 +139,7 @@ class AndroidBleAdvertiser(context: Context, private val log: AppLogger) : BleAd
         } catch (e: SecurityException) {
             BleFailure.PermissionDenied
         } catch (e: RuntimeException) {
-            failureOf(e)
+            bleFailureOf(e)
         }
     }
 
@@ -144,7 +151,7 @@ class AndroidBleAdvertiser(context: Context, private val log: AppLogger) : BleAd
         } catch (e: SecurityException) {
             BleFailure.PermissionDenied
         } catch (e: RuntimeException) {
-            failureOf(e)
+            bleFailureOf(e)
         }
     }
 
@@ -183,35 +190,30 @@ class AndroidBleAdvertiser(context: Context, private val log: AppLogger) : BleAd
         }
     }
 
-    /** Durması hiç onaylanmamış eski kuşak kayıtları sınırsız birikmesin. */
-    private fun prune(current: Int) {
-        sets.keys.filter { it < current - KEEP_GENERATIONS }.forEach { sets.remove(it) }
+    /** K1 tanımı ([LegacyAdvertisement.parameters]) Builder'a birebir uygulanır; hiçbir alan burada seçilmez. */
+    private fun parameters(params: AdvParams): AdvertisingSetParameters {
+        val spec = LegacyAdvertisement.parameters(params)
+        return AdvertisingSetParameters.Builder()
+            .setLegacyMode(spec.legacyMode)
+            .setConnectable(spec.connectable)
+            .setScannable(spec.scannable)
+            .setInterval(spec.interval)
+            .setTxPowerLevel(spec.txPowerLevel)
+            .setIncludeTxPower(spec.includeTxPower)
+            .build()
     }
 
-    /** SecurityException her çağrıda ayrıca yakalanır (lint MissingPermission onu çağrının yanında görmeli). */
-    private fun failureOf(e: RuntimeException): BleFailure = when (e) {
-        is IllegalArgumentException -> BleFailure.IllegalArgument
-        is IllegalStateException -> BleFailure.IllegalState
-        else -> BleFailure.Other
+    private fun advertiseData(manufacturerData: ByteArray): AdvertiseData {
+        val spec = LegacyAdvertisement.data(manufacturerData)
+        return AdvertiseData.Builder()
+            .addManufacturerData(spec.companyId, spec.manufacturerData)
+            .setIncludeDeviceName(spec.includeDeviceName)
+            .setIncludeTxPowerLevel(spec.includeTxPowerLevel)
+            .build()
     }
-
-    private fun parameters(params: AdvParams): AdvertisingSetParameters = AdvertisingSetParameters.Builder()
-        .setLegacyMode(true)
-        .setConnectable(false)
-        .setScannable(false)
-        .setInterval(params.phase.interval)
-        .setTxPowerLevel(params.txPowerLevel)
-        .setIncludeTxPower(false)
-        .build()
-
-    private fun advertiseData(manufacturerData: ByteArray): AdvertiseData = AdvertiseData.Builder()
-        .addManufacturerData(SosProtocol.COMPANY_ID, manufacturerData)
-        .setIncludeDeviceName(false)
-        .setIncludeTxPowerLevel(false)
-        .build()
 
     private companion object {
-        const val KEEP_GENERATIONS = 16
+        const val CALLBACK_THREAD = "connect-ble-callbacks"
     }
 }
 

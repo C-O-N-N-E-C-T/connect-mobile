@@ -68,7 +68,11 @@ class FakeBleAdvertiser : BleAdvertiserPort {
         return setEnabledFailure
     }
 
+    /** Evre değişiminde istenen parametreler (Q1: her evrede TX_POWER_HIGH). */
+    val paramsSets = mutableListOf<AdvParams>()
+
     override fun setParams(generation: Int, params: AdvParams): BleFailure? {
+        paramsSets += params
         calls += "params:$generation:${params.phase}"
         return setParamsFailure
     }
