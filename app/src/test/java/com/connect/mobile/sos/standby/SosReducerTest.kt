@@ -12,6 +12,7 @@ import com.connect.mobile.sos.standby.SosEffect.BroadcastUpdate
 import com.connect.mobile.sos.standby.SosEffect.CancelAlert
 import com.connect.mobile.sos.standby.SosEffect.CancelSelfCheck
 import com.connect.mobile.sos.standby.SosEffect.DisarmCountdown
+import com.connect.mobile.sos.standby.SosEffect.DisarmCountdownKeepWakeLock
 import com.connect.mobile.sos.standby.SosEffect.EnsureAlertChannel
 import com.connect.mobile.sos.standby.SosEffect.EnsureHost
 import com.connect.mobile.sos.standby.SosEffect.ScheduleSelfCheck
@@ -106,8 +107,10 @@ class SosReducerTableTest(
                 is SosState.Countdown -> when (e) {
                     SosEvent.StopStandby -> ok(R.OFF, DisarmCountdown, CancelAlert, StopHost, CancelSelfCheck)
                     SosEvent.ImOk -> ok(R.STANDBY, DisarmCountdown, CancelAlert)
-                    SosEvent.NeedHelp, SosEvent.ManualSos, SosEvent.CountdownExpired ->
-                        ok(SosMachine(active, true), DisarmCountdown, CancelAlert, BroadcastStart(active))
+                    // OSP-88 R1 (a): süre dolunca/NeedHelp'te kilit ilk yayın sonucuna kadar kalır.
+                    SosEvent.NeedHelp, SosEvent.CountdownExpired ->
+                        ok(SosMachine(active, true), DisarmCountdownKeepWakeLock, CancelAlert, BroadcastStart(active))
+                    SosEvent.ManualSos -> ok(SosMachine(active, true), DisarmCountdown, CancelAlert, BroadcastStart(active))
                     else -> null
                 }
                 is SosState.SosActive -> when (e) {
@@ -176,7 +179,7 @@ class SosReducerTest {
         assertTrue(SosReducer.expire(R.STANDBY, R.countdown.deadlineElapsedMs, ctx).ignored)
         val fresh = SosReducer.expire(R.COUNTDOWN, R.countdown.deadlineElapsedMs, ctx)
         assertEquals(SosMachine(R.newActive, true), fresh.next)
-        assertEquals(listOf(DisarmCountdown, CancelAlert, BroadcastStart(R.newActive)), fresh.effects)
+        assertEquals(listOf(DisarmCountdownKeepWakeLock, CancelAlert, BroadcastStart(R.newActive)), fresh.effects)
     }
 
     @Test fun manualSosFromOffStartsHost() {
@@ -276,7 +279,8 @@ class SosReducerTest {
             val entered = from !is SosState.Countdown && to is SosState.Countdown
             val exited = from is SosState.Countdown && to !is SosState.Countdown
             assertEquals("Arm $cell", entered, t.effects.any { it is ArmCountdown })
-            assertEquals("Disarm $cell", exited, DisarmCountdown in t.effects)
+            assertEquals("Disarm $cell", exited, DisarmCountdown in t.effects || DisarmCountdownKeepWakeLock in t.effects)
+            assertTrue("tek disarm $cell", !(DisarmCountdown in t.effects && DisarmCountdownKeepWakeLock in t.effects))
             assertTrue("en çok bir zamanlayıcı $cell", t.effects.count { it is ArmCountdown } <= 1)
             // 4. Trigger Countdown/SosActive değerini (bitiş dahil) değiştirmez.
             if (label.startsWith("Trigger") && from !is SosState.Standby) assertEquals(cell, m, t.next)

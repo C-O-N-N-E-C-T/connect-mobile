@@ -27,6 +27,14 @@ sealed interface SosEffect {
     data object EnsureAlertChannel : SosEffect
     data class ArmCountdown(val deadlineElapsedMs: Long) : SosEffect
     data object DisarmCountdown : SosEffect
+
+    /**
+     * OSP-88 review R1 (a): geri sayım SÜRE DOLUNCA (ya da NeedHelp ile) SosActive'e geçerken zamanlayıcı
+     * kaldırılır ama geri sayım WakeLock'u bırakılmaz: yayıncının ilk sonucuna (`AdvertisingStarted` ya da
+     * `AdvertisingFailed`) ya da SosActive'den çıkışa kadar tutulur. Üst sınır kilidin mevcut süreli
+     * alınışıdır (kalan süre + 15 sn); daha uzun kilit alınmaz, SosActive boyunca kilit yoktur (D18).
+     */
+    data object DisarmCountdownKeepWakeLock : SosEffect
     data object ShowAlert : SosEffect
     data object CancelAlert : SosEffect
     data class BroadcastStart(val active: SosState.SosActive) : SosEffect

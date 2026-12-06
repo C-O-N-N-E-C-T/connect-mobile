@@ -10,6 +10,7 @@ import com.connect.mobile.sos.standby.SosEffect.BroadcastUpdate
 import com.connect.mobile.sos.standby.SosEffect.CancelAlert
 import com.connect.mobile.sos.standby.SosEffect.CancelSelfCheck
 import com.connect.mobile.sos.standby.SosEffect.DisarmCountdown
+import com.connect.mobile.sos.standby.SosEffect.DisarmCountdownKeepWakeLock
 import com.connect.mobile.sos.standby.SosEffect.EnsureAlertChannel
 import com.connect.mobile.sos.standby.SosEffect.EnsureHost
 import com.connect.mobile.sos.standby.SosEffect.ScheduleSelfCheck
@@ -168,10 +169,14 @@ object SosReducer {
         is SosState.SosActive -> ignored(m, e)
     }
 
-    /** Countdown → SosActive (NeedHelp, süre doldu). */
+    /**
+     * Countdown → SosActive (NeedHelp, süre doldu). OSP-88 review R1 (a): yayın eşzamansız başladığı için
+     * geri sayım WakeLock'u ilk yayın sonucuna kadar tutulur (ekran kilitliyken telefon yayın başlamadan
+     * uykuya dalmasın).
+     */
     private fun expireOrHelp(m: SosMachine, ctx: ReduceContext): Transition {
         val active = activate(ctx)
-        return changed(m.copy(state = active), DisarmCountdown, CancelAlert, BroadcastStart(active))
+        return changed(m.copy(state = active), DisarmCountdownKeepWakeLock, CancelAlert, BroadcastStart(active))
     }
 
     /** Yeni SOS oturumu: yeni sessionId, seq 0, başlangıç zamanı şimdi (duvar saati, sözleşme gereği). */
