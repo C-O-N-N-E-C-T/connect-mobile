@@ -1262,4 +1262,204 @@ class BleSosBroadcasterTest {
         advance(hb)
         assertEquals(2, rig.radio.starts.size)
     }
+
+    // ---- review R11: evre değişimi ve diğer kenar durumlar ------------------------------------------------
+
+    /** Live set için 10. dakikadaki evre değişimini [steps] adım ilerletir (0 = yalnızca kapatma istendi). */
+    private fun TestScope.phaseChangeUpTo(rig: BRig, steps: Int) {
+        advance(tenMin)
+        if (steps >= 1) {
+            rig.radio.completeEnabled(false)
+            runCurrent()
+        }
+        if (steps >= 2) {
+            rig.radio.completeParams()
+            runCurrent()
+        }
+    }
+
+    @Test fun stopDuringEachPhaseChangeStepStopsTheSameSetAndIgnoresLateCallbacks() = runTest {
+        for (step in 0..2) {
+            val rig = started()
+            rig.controller.echoHeartbeat = false
+            val gen = rig.radio.lastGen
+            phaseChangeUpTo(rig, step)
+            rig.broadcaster.stop()
+            runCurrent()
+            assertEquals("step $step", listOf(gen), rig.radio.stops)
+            // Geç gelen adım geri çağrıları yeni bir işlem başlatmaz.
+            val calls = rig.radio.calls.size
+            rig.radio.completeEnabled(false)
+            rig.radio.completeParams()
+            rig.radio.completeEnabled(true)
+            runCurrent()
+            assertEquals("step $step", calls, rig.radio.calls.size)
+            assertTrue(rig.log.named("phase").isEmpty())
+            advance(BleSosBroadcaster.STOP_CONFIRM_MS)
+            assertEquals("step $step", 1, rig.log.named("stopped").size)
+        }
+    }
+
+    @Test fun watchdogFiresInEveryOpState() = runTest {
+        val ops = listOf("enable:false", "params", "enable:true", "data")
+        for (op in ops) {
+            val rig = started()
+            rig.controller.echoHeartbeat = false
+            val gen = rig.radio.lastGen
+            when (op) {
+                "data" -> update(rig, rig.active.copy(seq = 1))
+                else -> phaseChangeUpTo(rig, ops.indexOf(op))
+            }
+            advance(BleSosBroadcaster.OP_TIMEOUT_MS - 1)
+            assertTrue(op, rig.controller.failures().isEmpty())
+            advance(1)
+            assertEquals(op, listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+            assertEquals(op, listOf(gen), rig.radio.stops)
+            assertTrue(op, rig.log.events.contains("error sid=${rig.active.sessionId} seq=${if (op == "data") 1 else 0} err=INTERNAL_ERROR op=watchdog"))
+            // Geçici merdiven: 5 sn sonra yeni set, şimdiki evre ve son baytlarla.
+            advance(RetryPolicy.LADDER_MS[0])
+            assertEquals(op, 2, rig.radio.starts.size)
+            assertEquals(op, if (op == "data") AdvPhase.LOW_LATENCY else AdvPhase.BALANCED, rig.radio.starts.last().params.phase)
+        }
+    }
+
+    @Test fun phaseTimerDuringStartIsAppliedAfterSuccess() = runTest {
+        // Geri yükleme: SOS 9 dk 58 sn önce başladı; evre zamanlayıcısı 2 sn sonra, set hâlâ başlarken dolar.
+        val rig = BRig(this, wall = BRig.DEFAULT_ACTIVE.startedAtEpochMs + tenMin - 2_000L)
+        rig.controller.echoHeartbeat = false
+        started(rig, complete = false)
+        val gen = rig.radio.lastGen
+        assertEquals(AdvPhase.LOW_LATENCY, rig.radio.starts.single().params.phase)
+        advance(2_000L)
+        assertEquals(1, rig.radio.calls.size)
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals(listOf("enable:$gen:false"), rig.enableCalls())
+        rig.radio.completeEnabled(false)
+        runCurrent()
+        assertEquals(AdvPhase.BALANCED, rig.radio.paramsSets.single().phase)
+    }
+
+    @Test fun phaseTimerDuringDataOpRunsAfterTheDataOp() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        val gen = rig.radio.lastGen
+        advance(tenMin - 1_000L)
+        update(rig, rig.active.copy(seq = 1))
+        advance(1_000L)
+        assertTrue(rig.enableCalls().isEmpty())
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals(listOf("enable:$gen:false"), rig.enableCalls())
+    }
+
+    @Test fun phaseChangeAlwaysKeepsHighTxPower() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        fun completePhaseChange() {
+            rig.radio.completeEnabled(false)
+            runCurrent()
+            rig.radio.completeParams()
+            runCurrent()
+            rig.radio.completeEnabled(true)
+            runCurrent()
+        }
+        advance(tenMin)
+        completePhaseChange()
+        rig.battery.value = 25
+        update(rig, rig.active.copy(seq = 1))
+        completePhaseChange()
+        assertEquals(listOf(AdvPhase.BALANCED, AdvPhase.LOW_POWER), rig.radio.paramsSets.map { it.phase })
+        assertTrue(rig.radio.paramsSets.all { it.txPowerLevel == BleSosBroadcaster.TX_POWER_HIGH_DBM })
+        assertTrue(rig.radio.starts.all { it.params.txPowerLevel == BleSosBroadcaster.TX_POWER_HIGH_DBM })
+    }
+
+    @Test fun syncFailureOfDisableTearsDownAndFollowsLadder() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        val gen = rig.radio.lastGen
+        rig.radio.setEnabledFailure = BleFailure.Other
+        advance(tenMin)
+        assertEquals(listOf(gen), rig.radio.stops)
+        assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+        rig.radio.setEnabledFailure = null
+        advance(RetryPolicy.LADDER_MS[0])
+        assertEquals(AdvPhase.BALANCED, rig.radio.starts.last().params.phase)
+    }
+
+    @Test fun btOffDuringPhaseChangeThenOnRecreatesWithCurrentPhase() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        val gen = rig.radio.lastGen
+        phaseChangeUpTo(rig, 1)
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        assertEquals(listOf(gen), rig.radio.stops)
+        assertEquals(listOf(AdvertisingError.BLUETOOTH_OFF), rig.controller.failures())
+        rig.radio.completeParams() // eski kuşak: yok sayılır
+        runCurrent()
+        assertEquals(1, rig.radio.starts.size)
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        assertEquals(AdvPhase.BALANCED, rig.radio.starts.last().params.phase)
+        assertArrayEquals(rig.radio.starts.first().data, rig.radio.starts.last().data)
+    }
+
+    /** Q2 (c): aynı SOS ama farklı (sid, seq) ile gelen start = güncelleme + "yayında olduğundan emin ol". */
+    @Test fun ensureWithDifferentSeqIsUpdateNotNewSession() = runTest {
+        val rig = started()
+        val gen = rig.radio.lastGen
+        rig.broadcaster.start(rig.active.copy(seq = 3))
+        runCurrent()
+        assertEquals(listOf("start:$gen:LOW_LATENCY:tx=1", "data:$gen"), rig.radio.calls)
+        assertEquals(3, decode(rig.radio.dataSets.single().second).seqNum)
+        assertEquals(1, rig.log.named("start").size)
+        assertEquals(1, rig.bt.opened)
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+    }
+
+    @Test fun ensureWithDifferentSeqWhileOffAirRetriesWithTheNewBytes() = runTest {
+        val rig = BRig(this)
+        rig.radio.startFailures.addLast(BleFailure.PermissionDenied)
+        started(rig, complete = false)
+        rig.broadcaster.start(rig.active.copy(seq = 4))
+        runCurrent()
+        assertEquals(2, rig.radio.starts.size)
+        assertEquals(4, decode(rig.radio.starts.last().data).seqNum)
+    }
+
+    /** K2: mandal tek oturumda 31–35 %'de LOW_POWER'da kalır, 36 %'de bırakır. */
+    @Test fun lowBatteryLatchHoldsBetween31And35Percent() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        fun step(pct: Int, seq: Int) {
+            rig.battery.value = pct
+            update(rig, rig.active.copy(seq = seq))
+            // Bekleyen evre değişimi ve veri işlemleri tamamlanır.
+            repeat(4) {
+                rig.radio.completeEnabled(false); runCurrent()
+                rig.radio.completeParams(); runCurrent()
+                rig.radio.completeEnabled(true); runCurrent()
+                rig.radio.completeData(); runCurrent()
+            }
+        }
+        step(25, 1)
+        step(31, 2)
+        step(35, 3)
+        assertEquals(listOf("phase from=LOW_LATENCY ph=LOW_POWER bat=25"), rig.log.named("phase"))
+        step(36, 4)
+        assertEquals("phase from=LOW_POWER ph=LOW_LATENCY bat=36", rig.log.named("phase").last())
+    }
+
+    /** E5: mandal kalıcı değildir; geri yüklemede 33 % zaman evresidir, 25 % yine LOW_POWER. */
+    @Test fun lowBatteryLatchIsNotCarriedAcrossARestore() = runTest {
+        val restored = BRig(this, batteryPct = 33)
+        started(restored, complete = false)
+        assertEquals(AdvPhase.LOW_LATENCY, restored.radio.starts.single().params.phase)
+        val low = BRig(this, batteryPct = 25)
+        started(low, complete = false)
+        assertEquals(AdvPhase.LOW_POWER, low.radio.starts.single().params.phase)
+    }
 }
