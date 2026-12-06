@@ -1049,4 +1049,99 @@ class BleSosBroadcasterTest {
         advance(RetryPolicy.LADDER_MS[0])
         assertEquals(1, decode(rig.radio.starts.last().data).seqNum)
     }
+
+    // ---- review R5: BLUETOOTH_OFF yalnızca radyo gerçekten kapalıysa --------------------------------
+
+    @Test fun illegalStateWhileRadioOnIsTransientNotBluetoothOff() = runTest {
+        val rig = BRig(this)
+        rig.radio.startFailures += BleFailure.IllegalState
+        started(rig, complete = false)
+        assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+        advance(RetryPolicy.LADDER_MS[0])
+        assertEquals(2, rig.radio.starts.size)
+    }
+
+    @Test fun unknownRadioReadAtStartStillAttempts() = runTest {
+        val rig = BRig(this, radioState = RadioState.UNKNOWN)
+        started(rig)
+        assertEquals(1, rig.radio.starts.size)
+        assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+    }
+
+    @Test fun radioNotOnWhileReadIsUnknownWaitsForOn() = runTest {
+        val rig = BRig(this, radioState = RadioState.UNKNOWN)
+        rig.radio.startFailures += BleFailure.RadioNotOn
+        started(rig, complete = false)
+        assertEquals(listOf(AdvertisingError.BLUETOOTH_OFF), rig.controller.failures())
+        advance(RetryPolicy.LADDER_MS.sum())
+        assertEquals(1, rig.radio.starts.size)
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        assertEquals(2, rig.radio.starts.size)
+    }
+
+    @Test fun unrequestedStopWithRadioOffWaitsForOn() = runTest {
+        val rig = started()
+        rig.bt.state = RadioState.OFF
+        rig.radio.completeStopped()
+        runCurrent()
+        assertEquals(listOf(AdvertisingError.BLUETOOTH_OFF), rig.controller.failures())
+    }
+
+    // ---- review R6: ardışık sayı hata sınıfı başına ---------------------------------------------------
+
+    @Test fun firstTransientErrorAfterLongPermissionRunStartsTheLadderAt5s() = runTest {
+        val rig = BRig(this)
+        repeat(4) { rig.radio.startFailures.addLast(BleFailure.PermissionDenied) }
+        rig.radio.startFailures.addLast(BleFailure.Status(BleStatus.TOO_MANY_ADVERTISERS))
+        started(rig, complete = false)
+        repeat(3) { advance(hb) }
+        assertEquals(4, rig.radio.starts.size)
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.controller.failures().last())
+        // İzin verildi; sonraki kalp atışı denemesi geçici hata alır: merdiven 5 sn'den başlar.
+        advance(hb)
+        assertEquals(5, rig.radio.starts.size)
+        assertEquals(AdvertisingError.TOO_MANY_ADVERTISERS, rig.controller.failures().last())
+        advance(RetryPolicy.LADDER_MS[0] - 1)
+        assertEquals(5, rig.radio.starts.size)
+        advance(1)
+        assertEquals(6, rig.radio.starts.size)
+    }
+
+    // ---- review R7: hemen düşen set merdiveni sıfırlamaz ------------------------------------------------
+
+    /** Yayındaki set [liveMs] sonra yığın tarafından durdurulur; bir sonraki start'a kadar geçen süre döner. */
+    private fun TestScope.dropAndWait(rig: BRig, liveMs: Long): Long {
+        advance(liveMs)
+        rig.radio.completeStopped()
+        runCurrent()
+        val n = rig.radio.starts.size
+        var waited = 0L
+        while (rig.radio.starts.size == n && waited < 2 * hb) {
+            advance(1_000L)
+            waited += 1_000L
+        }
+        rig.radio.completeStart()
+        runCurrent()
+        return waited
+    }
+
+    @Test fun setDroppedRightAfterEachStartEscalatesTheLadder() = runTest {
+        val rig = started()
+        val gaps = List(4) { dropAndWait(rig, liveMs = 1_000L) }
+        assertEquals(listOf(5_000L, 15_000L, 60_000L), gaps.take(3))
+        // Sonra yalnızca kalp atışında (5 sn döngüsü yok).
+        assertTrue("gaps=$gaps", gaps[3] > 60_000L)
+    }
+
+    @Test fun setLostAfterAMinuteOnAirRestartsTheLadder() = runTest {
+        val rig = BRig(this)
+        rig.controller.echoHeartbeat = false
+        rig.radio.startFailures += BleFailure.Status(BleStatus.TOO_MANY_ADVERTISERS)
+        started(rig, complete = false)
+        advance(RetryPolicy.LADDER_MS[0])
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals(5_000L, dropAndWait(rig, liveMs = BleSosBroadcaster.LADDER_RESET_LIVE_MS))
+    }
 }

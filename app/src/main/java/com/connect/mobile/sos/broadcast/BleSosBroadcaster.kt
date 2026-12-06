@@ -110,6 +110,12 @@ class BleSosBroadcaster(
         var pendingNote: UpdateNote? = null
         var error: AdvertisingError? = null
         var failures = 0
+
+        /** R6: [failures] hangi hata sınıfının ardışık sayısı; sınıf değişince sayaç sıfırlanır. */
+        var failureClass: ErrorClass? = null
+
+        /** R7: set ne zamandan beri Live (elapsedRealtime); null = Live değil. */
+        var liveSince: Long? = null
         var everOnAir = false
         var heartbeatDue = 0L
         var heartbeatFired: Pair<Long, Long>? = null
@@ -288,11 +294,7 @@ class BleSosBroadcaster(
         log.debug("sos broadcast start sid=${active.sessionId} seq=${active.seq} phase=${s.phase} radio=${s.radio}")
         if (degraded) armHeartbeat(s, degraded = true)
         if (s.bytes == null || isPermanent(s)) return
-        when (s.radio) {
-            // Q5: adaptör hiç yoksa denemenin sonucu kalıcı NOT_SUPPORTED olur.
-            RadioState.ON, RadioState.NO_ADAPTER -> attemptStart(s)
-            else -> recordError(s, AdvertisingError.BLUETOOTH_OFF, LogOp.START)
-        }
+        if (mayAttempt(s.radio)) attemptStart(s) else recordError(s, AdvertisingError.BLUETOOTH_OFF, LogOp.START)
     }
 
     private suspend fun onUpdate(active: SosState.SosActive) {
@@ -424,7 +426,8 @@ class BleSosBroadcaster(
         s.set = SetState.Live(gen)
         s.airKey = set.key
         s.airPhase = set.phase
-        s.failures = 0
+        // R7: merdiven burada sıfırlanmaz; set en az LADDER_RESET_LIVE_MS yayında kalırsa sonraki hatada sıfırlanır.
+        s.liveSince = now()
         s.error = null
         s.buildFailed = false
         cancel(TimerKind.RETRY)
@@ -555,8 +558,14 @@ class BleSosBroadcaster(
     /** Başarısız deneme ya da işlem: set kaldırılır (varsa), hata bildirilir ve sınıfına göre beklenir. */
     private fun fail(s: Session, err: AdvertisingError, op: LogOp, stopSet: Boolean) {
         if (stopSet) tearDown(s) else clearSet(s)
-        if (err == AdvertisingError.BLUETOOTH_OFF) s.radio = readRadio()
-        recordError(s, err, op)
+        var error = err
+        if (error == AdvertisingError.BLUETOOTH_OFF) {
+            s.radio = readRadio()
+            // R5: radyo aslında açık (ör. başka nedenli IllegalStateException): ON yayını hiç gelmeyeceği için
+            // beklemek yerine geçici hata merdiveni.
+            if (s.radio == RadioState.ON) error = AdvertisingError.INTERNAL_ERROR
+        }
+        recordError(s, error, op)
     }
 
     private fun recordError(s: Session, err: AdvertisingError, op: LogOp) {
@@ -566,7 +575,13 @@ class BleSosBroadcaster(
         val seq = s.current.seq
         if (err == AdvertisingError.BLUETOOTH_OFF) broadcastLog.interrupted(sid, seq) else broadcastLog.error(sid, seq, err, op)
         log.debug("sos broadcast failed: $err op=${op.key}")
-        when (RetryPolicy.classify(err)) {
+        val cls = RetryPolicy.classify(err)
+        if (cls != s.failureClass) {
+            // R6: ardışık sayı sınıf başınadır (ör. uzun PERMISSION_MISSING'ten sonra ilk geçici hata 5 sn'den başlar).
+            s.failureClass = cls
+            s.failures = 0
+        }
+        when (cls) {
             ErrorClass.TRANSIENT -> {
                 s.failures++
                 RetryPolicy.ladderDelayMs(ErrorClass.TRANSIENT, s.failures)?.let { arm(TimerKind.RETRY, now() + it) }
@@ -583,6 +598,10 @@ class BleSosBroadcaster(
     }
 
     private fun clearSet(s: Session) {
+        // R7: yalnızca uzun süre (≥ 60 sn) yayında kalmış bir setin kaybı merdiveni baştan başlatır; hemen düşürülen
+        // set (OEM yığını) 5/15/60 sn'den sonra kalp atışına iner, 5 sn'de sonsuz döngüye girmez.
+        s.liveSince?.let { if (now() - it >= LADDER_RESET_LIVE_MS) s.failures = 0 }
+        s.liveSince = null
         cancel(TimerKind.WATCHDOG)
         s.set = SetState.None
         s.airKey = null
@@ -614,13 +633,20 @@ class BleSosBroadcaster(
     /** Alıcı izin eksikliği ya da kaçan olay yüzünden eski kalmış olabilir: radyo yeniden okunur. */
     private fun tryIfRadioOn(s: Session) {
         s.radio = readRadio()
-        if (s.radio == RadioState.ON || s.radio == RadioState.NO_ADAPTER) {
+        if (mayAttempt(s.radio)) {
             attemptStart(s)
         } else if (s.error != AdvertisingError.BLUETOOTH_OFF) {
             cancel(TimerKind.RETRY)
             recordError(s, AdvertisingError.BLUETOOTH_OFF, LogOp.START)
         }
     }
+
+    /**
+     * Deneme yapılır mı: ON; NO_ADAPTER (Q5: sonuç kalıcı NOT_SUPPORTED olur); UNKNOWN (R5: okuma başarısız ya da
+     * tanınmayan durum; karar bağdaştırıcının kendi radyo denetimine bırakılır, kapalıysa BLUETOOTH_OFF döner).
+     */
+    private fun mayAttempt(radio: RadioState): Boolean =
+        radio == RadioState.ON || radio == RadioState.NO_ADAPTER || radio == RadioState.UNKNOWN
 
     private fun isPermanent(s: Session): Boolean = s.error?.let { RetryPolicy.classify(it) == ErrorClass.PERMANENT } == true
 
@@ -794,6 +820,9 @@ class BleSosBroadcaster(
         const val TICK_MS = 10_000L
         const val OP_TIMEOUT_MS = 5_000L
         const val INPUTS_TIMEOUT_MS = 1_000L
+
+        /** R7: bu kadar süre yayında kalan setin kaybında merdiven baştan (5 sn) başlar. */
+        const val LADDER_RESET_LIVE_MS = 60_000L
 
         /** R1 (b): bir işlem için alınan kilidin süresi (üst sınır, işlem bekçisi 5 sn'den uzun). */
         const val WAKE_LOCK_MS = BroadcastWakeLock.MAX_TIMEOUT_MS
