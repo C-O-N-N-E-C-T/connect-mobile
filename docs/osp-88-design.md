@@ -11,7 +11,8 @@ from main (K6).
   on 2026-12-06; the answers are in §12.3 and **override** any §11 option text and any earlier section that
   disagrees with them (in particular §4.6 for Q5 and the reducer/controller rules for Q2).
 - The comment-only edit of `VictimSosService.kt` lines 44–45 (§6.3) was approved by the user on 2026-12-06.
-- No code has been written.
+- Implemented on branch `OSP-88` (88.1–88.7). The independent review (R1–R15) was answered by the user on
+  2026-12-06; the fixes are recorded in **§12.4**, which overrides any earlier text that disagrees with it.
 - **Strict user rule for teammate files:** only explicitly approved lines in Kerem's or Cansu's code may change.
   OSP-88 needs no change in any file only Kerem or Cansu wrote. One comment-only edit in the mixed-ownership
   `VictimSosService.kt` (Eren's own lines 44–45) is listed for approval (§6.3).
@@ -148,14 +149,18 @@ sos/broadcast/                         (pure Kotlin, no android.* imports — Br
   BleSosBroadcaster.kt                 SosBroadcaster impl: single-writer actor; owns the set life cycle, heartbeat,
                                        phase timer, retry ladder, BT reaction, packet cache, log calls
   BroadcastPorts.kt                    BleAdvertiserPort, BleCallbacks, BluetoothStateSource, BatteryReader,
-                                       PacketInputsSource, PacketInputs, AdvParams, BleStatus, StartCall
+                                       PacketInputsSource, PacketInputs, AdvParams, BleStatus, BroadcastWakeLock (R1 b)
+  LegacyAdvertisement.kt               pure set/data spec applied 1:1 by the adapter + own 31-byte size check (R4, R11)
   IntervalPolicy.kt                    AdvPhase, IntervalPolicy.decide(...)                 (K2)
   RetryPolicy.kt                       ErrorClass, RetryPolicy.classify(...), ladder delays  (K5)
   PacketBuilder.kt                     build(active, inputs, batteryPct, nowWallMs): SosPacket + bytes
   BroadcastLog.kt                      BroadcastLogEvent, BroadcastLogRecord, BroadcastLog (typed API, de-dup)
   JsonlBroadcastLogWriter.kt           java.io file writer: append, 1 MiB cap, rotation to .1 (K4)
-sos/broadcast/system/                  (thin Android adapters, not JVM-tested except constant mapping)
-  AndroidBleAdvertiser.kt              BluetoothLeAdvertiser/AdvertisingSet wrapper; one AdvertisingSetCallback per set
+sos/broadcast/system/                  (thin Android adapters; their pure rules are JVM-tested, R11)
+  AndroidBleAdvertiser.kt              BluetoothLeAdvertiser/AdvertisingSet wrapper; one AdvertisingSetCallback per set,
+                                       delivered on a dedicated HandlerThread (R13)
+  BleAdvertiserRules.kt                startPreflight (Q5 + permission order), bleFailureOf, GenerationTable (R11)
+  AndroidBroadcastWakeLock.kt          PARTIAL_WAKE_LOCK "connect:sos-broadcast", timed ≤ 10 s, not ref-counted (R1 b)
   AndroidBluetoothStateSource.kt       ACTION_STATE_CHANGED receiver, registered only while observed (K5)
   AndroidBatteryReader.kt              BatteryManager.BATTERY_PROPERTY_CAPACITY + sticky ACTION_BATTERY_CHANGED fallback
 readiness/system/BluetoothRadioStates.kt  radioStateOf(adapterState: Int): RadioState   (shared by probe and receiver)
@@ -186,15 +191,30 @@ sos/standby/StandbyModule.kt          wiring: builds the broadcaster, passes it 
   - Every Android callback is turned into a command: `AdvertisingSetCallback` methods, the BT receiver and timer
     expiry. The actor is the **only** code that touches broadcaster state, so it needs no locks.
 - **Android callbacks.**
-  - `startAdvertisingSet(…, callback, handler)` is called with `handler = null`, so callbacks arrive on the main
-    looper. Each callback only does `trySend` (§6.1). The `Handler` overload exists [api37]; `AdvertisingSet` is
-    documented as API 26, and `lintDebug` NewApi confirms it at 88.5.
+  - `startAdvertisingSet(…, callback, handler)` is called with a `Handler` on a dedicated, process-lifetime
+    `HandlerThread("connect-ble-callbacks")` (review R13), so a main-thread stall longer than 5 s cannot make the
+    op watchdog tear down a set that actually succeeded. Each callback only does `trySend` (§6.1). The `Handler`
+    overload exists [api37]; `AdvertisingSet` is documented as API 26, and `lintDebug` NewApi confirms it.
+  - History. This note first said `handler = null`. An explicit null `Handler` is wrong: the platform posts every
+    callback to the given handler, so none would arrive **[unverified: AOSP source from memory]**. At 88.7 the
+    implementer therefore used the Handler-less overload `startAdvertisingSet(…, duration, maxEvents, callback)`
+    (exists since API 26, checked in `api-versions.xml`), which delivers on the main looper; the reviewer accepted
+    that deviation. R13 then replaced it with the `Handler` overload on the dedicated thread. Never pass null.
 - **Timers.**
   - Heartbeat, phase switch, retry ladder and the op watchdog are child jobs of the actor scope.
   - Each is an `elapsedRealtime` ticker: `while (now < due) delay(min(due - now, TICK_MS = 10_000))`, then
     `trySend(Cmd.TimerFired(kind, generation))`, the same pattern as the OSP-87 countdown.
   - Why a ticker: coroutine `delay` is understood not to advance while the CPU is suspended [87D §3.3, verify].
-    No wake lock is held in SosActive (D18), so the ticker bounds lateness to the next CPU wake (§9, Q3).
+    A waiting timer never holds a wake lock (D18, Q3 a), so the ticker bounds lateness to the next CPU wake
+    (§9, Q3).
+- **Wake locks (§12.4 R1).**
+  - Countdown expiry: the countdown lock (remaining + 15 s, D18) is **kept** until the controller receives the first
+    `AdvertisingStarted`/`AdvertisingFailed`, or the state leaves SosActive (R1 a).
+  - Broadcaster: `BroadcastWakeLock` is acquired when the actor starts handling a command and is kept only while an
+    Android operation waits for its callback (`Starting`, or an `Op`: data, disable, params, enable). Each new
+    operation re-acquires it (timeout renewed, ≤ 10 s per acquire; the op watchdog is 5 s). It is released when the
+    set is Live with nothing pending, or there is no set (success, failure, watchdog, stale callback, BT off, stop).
+    One rule in a `finally` of the command handler, so no exit path can leak it (R1 b).
 - **I/O.**
   - The log writer runs on `Dispatchers.IO.limitedParallelism(1)`, fed by its own `Channel(capacity = 256,
     onBufferOverflow = DROP_OLDEST)`. The actor never waits for disk.
@@ -286,8 +306,10 @@ sealed interface Session {
 | primary/secondary PHY, `setAnonymous` | not called | Not allowed or meaningless for legacy PDUs |
 
 `startAdvertisingSet(params, data, scanResponse = null, periodicParameters = null, periodicData = null,
-duration = 0, maxExtendedAdvertisingEvents = 0, callback, handler = null)` [api37 overload with `int, int`].
-Duration 0 means no timeout.
+duration = 0, maxExtendedAdvertisingEvents = 0, callback, handler)` [api37 overload with `int, int`], where
+`handler` is a `Handler` on the adapter's own `HandlerThread` (R13; never null, see §3.3 for the 88.7 Handler-less
+step). Duration 0 means no timeout. The builder values come from the pure `LegacyAdvertisement.parameters()` /
+`data()` spec and are applied field by field (JVM-tested, R11).
 
 #### 4.1.2 Advertise data (`AdvertiseData.Builder`)
 `addManufacturerData(SosProtocol.COMPANY_ID /* 0xFFFF */, bytes /* "CN" + 18 */)`, `setIncludeDeviceName(false)`,
@@ -303,8 +325,11 @@ Duration 0 means no timeout.
   settled by §7.2 step 12 (nRF Connect raw data, optional) or step 13 (HCI snoop, optional).
 - Either way the frame fits: 24 or 27 ≤ 31. The design therefore claims "**≤ 27 of 31 bytes**", as [J88] asks.
   `AdvertisementBudgetTest` stays unchanged as the upper bound (§10 C5).
-- Android's own legacy size check throws `IllegalArgumentException` if the data is too big. It maps to
-  `DATA_TOO_LARGE` (§4.6.3); with 24–27 bytes this cannot happen.
+- **Own size check (R4).** Before any Android call the broadcaster checks `LegacyAdvertisement.fits(bytes)`:
+  manufacturer AD header (4) + data ≤ 31. Flags are **not** counted (counting them could wrongly produce a
+  permanent error). Over 31 → `DATA_TOO_LARGE`, permanent, no Android call. With 24 bytes this cannot happen.
+- Android's own `IllegalArgumentException` (its legacy size check, but also "callback already associated" or an
+  OEM parameter rejection) is **transient** `INTERNAL_ERROR` (§4.6.3, R4).
 
 #### 4.1.4 Update rules
 | Trigger | Android calls (same set) | Notes |
@@ -382,9 +407,11 @@ Duration 0 means no timeout.
    - send `SosEvent.Heartbeat` through the sink;
    - re-arm at `now + 300_000` at once, so a lost or ignored event cannot stop the cadence;
    - set `heartbeatOutstanding = (dueElapsed, firedElapsed)`.
-   - The resulting `update()` re-arms it again and is logged with `hb: true` and `late = firedElapsed − dueElapsed`
-     (§4.7).
-4. **#4's part.** It increments seq (or rotates at 65535), persists (D3), then calls `update()` (D9; `SosReducer.kt:59`).
+   - The resulting `heartbeatUpdate()` re-arms it again and is logged with `hb: true` and
+     `late = firedElapsed − dueElapsed` (§4.7). Only that update carries the label (R12): a `ProfileChanged` update
+     that races it is logged `hb: false`.
+4. **#4's part.** It increments seq (or rotates at 65535), persists (D3), then calls `heartbeatUpdate()` (D9;
+   `SosEffect.BroadcastUpdate(heartbeat = true)`, R12).
 5. **Independent of radio state.** The heartbeat keeps running while BT is off or a start is failing. Each
    heartbeat-caused `update()` is a K5 retry point for transient and permission errors (§4.6.2). The seq keeps
    increasing while nothing is on air. Receivers see a seq gap; #14 treats only a *repeated* (sid, seq) with
@@ -394,12 +421,15 @@ Duration 0 means no timeout.
 7. **Stop.** `stop()` cancels the timer. A `Heartbeat` already sent after `StopSos` is ignored by the reducer
    outside SosActive.
 8. **Doze / deep sleep.**
-   - SosActive holds **no** wake lock (D18: only Countdown). The FGS keeps the process alive, not the CPU awake.
+   - SosActive holds **no** long wake lock (D18: only Countdown). The FGS keeps the process alive, not the CPU
+     awake. The only exceptions are the countdown lock until the first broadcast result and the broadcaster's
+     ≤ 10 s lock while one Android operation is in flight (§3.3, R1); the heartbeat ticker itself never holds one.
    - The ticker fires at the first CPU wake after the due time. The BLE controller keeps advertising the frozen
      packet while the CPU sleeps **[verify, step 7]**.
    - Lateness is measured in §7.2 step 7 (`late` field). The fallback options are Q3.
-9. **Degraded packet.** If the K3 port timed out for the current packet (§4.5.3), the next heartbeat is armed at
-   `+30 s` instead of `+5 min`. This gets a complete packet on air quickly without OSP-88 inventing a seq change:
+9. **Degraded packet.** If the K3 port timed out or failed for the current packet (§4.5.3), or the packet could not
+   be built (R3), the next heartbeat is armed at `+30 s` instead of `+5 min`. The heartbeat is armed **before** the
+   build (R2), so a build failure never leaves a session without a heartbeat. This gets a complete packet on air quickly without OSP-88 inventing a seq change:
    #4 still does the increment.
 
 ### 4.4 seq and sessionId (read-only for OSP-88)
@@ -551,13 +581,15 @@ fun interface PacketInputsSource {
 #### 4.6.3 Error mapping (every failure source)
 | Source | Condition [api37 values] | `AdvertisingError` | Class |
 |---|---|---|---|
+| Packet build (broadcaster) | our size check: manufacturer AD (4 + data) > 31 bytes | `DATA_TOO_LARGE` | permanent (R4); no Android call; the set is torn down |
+| Packet build (broadcaster) | any exception from `PacketBuilder`/`SosCodec` (programming error) | `INTERNAL_ERROR` event, only if no other error is shown; JSONL `error` `op:build` | not stored as the session error, no ladder; old bytes stay; the 30 s heartbeat rebuilds with a new seq; the next successful data op sends `AdvertisingStarted` (R3) |
 | Before the call | `BluetoothManager.adapter == null` (no Bluetooth hardware) | `NOT_SUPPORTED` | permanent |
-| Before the call | radio ≠ ON | `BLUETOOTH_OFF` | wait for ON |
+| Before the call | radio ≠ ON (`OFF`/`TURNING_*`); a radio read that fails (`UNKNOWN`) still attempts and the adapter decides (R5) | `BLUETOOTH_OFF` | wait for ON |
 | Before the call | API ≥ 31 and `BLUETOOTH_ADVERTISE` not granted (`checkSelfPermission`) | `PERMISSION_MISSING` | permission |
 | Before the call | `adapter.bluetoothLeAdvertiser == null` while radio ON; the radio is read again first, as in `AndroidReadinessProbe.kt:128–137` | `INTERNAL_ERROR` (Q5, §12.3); if the second read is not ON → `BLUETOOTH_OFF` | transient / wait |
 | Synchronous throw from any SDK call | `SecurityException` | `PERMISSION_MISSING` | permission |
-| Synchronous throw | `IllegalArgumentException` (for example "Legacy advertising data too big") | `DATA_TOO_LARGE` | permanent |
-| Synchronous throw | `IllegalStateException` (adapter not on) | `BLUETOOTH_OFF` | wait for ON |
+| Synchronous throw | `IllegalArgumentException` from `startAdvertisingSet`, `setAdvertisingData`, `setAdvertisingParameters` or enable (size, "callback already associated", OEM parameter rejection) | `INTERNAL_ERROR` | transient (R4) |
+| Synchronous throw | `IllegalStateException` (adapter not on) | `BLUETOOTH_OFF`; `INTERNAL_ERROR` if the radio re-reads ON (R5) | wait for ON / transient |
 | Synchronous throw | any other `RuntimeException` | `INTERNAL_ERROR` | transient |
 | `onAdvertisingSetStarted(set, tx, status)` | `ADVERTISE_SUCCESS` (0) | — (send `AdvertisingStarted`) | — |
 | same / `onAdvertisingDataSet` / `onAdvertisingParametersUpdated` / `onAdvertisingEnabled` status | `ADVERTISE_FAILED_DATA_TOO_LARGE` (1) | `DATA_TOO_LARGE` | permanent |
@@ -568,12 +600,15 @@ fun interface PacketInputsSource {
 | same | any other non-zero code | `INTERNAL_ERROR` | transient |
 | Op watchdog | no callback within 5 s of an op | `INTERNAL_ERROR` | transient |
 | `onAdvertisingSetStopped` not requested by us | radio ≠ ON → `BLUETOOTH_OFF`; else `INTERNAL_ERROR` | wait / transient |
+| Any `BLUETOOTH_OFF` failure | the radio is re-read; if it is ON no ON broadcast will come | `INTERNAL_ERROR` | transient (R5) |
 
 - **Failed op on a Live set.** Any non-success status from an op on a Live set (data, params or enable) tears the
   set down with `stopAdvertisingSet`, bumps the generation and follows the class. The next attempt is a new set with
   the cached bytes and the current phase.
 - **Android-side mapping.** The adapter maps codes to a pure `BleStatus` enum with a `when` over the
   `AdvertisingSetCallback` constants. `RetryPolicy.classify(BleStatus | Throwable kind)` is pure and tested.
+- **Callback `DATA_TOO_LARGE` stays permanent** (K5). Only the synchronous `IllegalArgumentException` became
+  transient (R4).
 
 #### 4.6.4 Retry schedule (K5)
 | Class | Timer retries | Heartbeat retries | Other triggers | Gives up? |
@@ -583,7 +618,13 @@ fun interface PacketInputsSource {
 | wait for ON (`BLUETOOTH_OFF`) | none | none (no radio call while off) | BT `ON` | never |
 | permanent (`NOT_SUPPORTED`, `DATA_TOO_LARGE`) | none | none | none in this session, except a new SOS (`stop` + `start`). **Q5** concerns only our own `NOT_SUPPORTED` mappings (no adapter, null advertiser), not `FEATURE_UNSUPPORTED` | yes, shown + logged |
 
-- **Ladder reset.** The ladder resets to step 1 after a success, a BT `ON`, or a new session.
+- **Ladder reset (R6, R7).**
+  - The ladder resets to step 1 after a BT `ON`, an ensure (Q2 c), a heartbeat attempt after `BLUETOOTH_OFF`, a
+    new session, or when a set that stayed on air for **≥ 60 s** is lost.
+  - A success alone does **not** reset it. A stack that drops our set right after each start (OEM arbitration)
+    therefore escalates 5 s → 15 s → 60 s → every heartbeat, instead of retrying every 5 s forever.
+  - The consecutive-failure count is per error class: when the class changes, it restarts at 0 (for example the
+    first transient error after a long `PERMISSION_MISSING` run starts at 5 s).
 - **Pending retry on `stop()`.** The retry timer, op watchdog, heartbeat and phase timer are cancelled. The receiver
   is closed and the generation bumped.
   - A late callback of the old generation is dropped.
@@ -591,7 +632,8 @@ fun interface PacketInputsSource {
     so no orphan set stays on air.
 - **Pending retry on a new SOS** (`start()` with a new `startedAtEpochMs`): the same full reset, then a fresh start.
 - **Stop while Starting:** `stopAdvertisingSet(cb)` is called at once; the stray-success rule above covers a start
-  that completes afterwards **[verify, step 3]**.
+  that completes afterwards **[verify, step 3]**. AOSP is believed to give no callback at all in this case
+  **[unverified]**, so the `stopped` record is written at once (R8, §4.7.4).
 
 #### 4.6.5 Two writers of `advertisingError` (OSP-87 D8 interplay)
 - **D8 sets the error.** When the FGS host cannot start in SosActive, #4 sets `PERMISSION_MISSING`
@@ -606,6 +648,12 @@ fun interface PacketInputsSource {
   (§3.4, error re-assert rule), so the screen is wrong for at most one heartbeat. The same rule covers D8
   overwriting a `BLUETOOTH_OFF` or permanent error.
 - This needs a small change in OSP-87's reducer (our code). The options are in **Q2**.
+- **R9 (§12.4).** While the host is not running, `PERMISSION_MISSING` is **kept** on any `AdvertisingFailed`, as it
+  already was on `AdvertisingStarted`. Otherwise an intermediate `AdvertisingFailed(BLUETOOTH_OFF)` followed by
+  `AdvertisingStarted` would clear it while the host is still down. While the host is down and BT is off the SOS
+  screen therefore shows `PERMISSION_MISSING` (the more basic problem). When the host starts, `hostStarted` clears
+  it and emits `BroadcastStart(active)` with the same sid/seq; the broadcaster's ensure re-asserts its real error
+  (for example `BLUETOOTH_OFF`) at once.
 
 ### 4.7 K4: broadcast log (FR-V-13)
 
@@ -690,7 +738,7 @@ Example (≈ 120–150 bytes):
 | `error` + `n` | end of a run of identical consecutive errors (same `err`, `op`, sid) | err, op, n = total in the run |
 | `resumed` | set back on air after `interrupted` or `error` | sid, seq, ph, iv |
 | `stop` | `stop()` received | sid, seq |
-| `stopped` | `onAdvertisingSetStopped` for our stop, or immediately if no set existed | sid |
+| `stopped` | exactly once per `stop`: on `onAdvertisingSetStopped` for our stop; immediately if no set existed or the set was still starting (no callback relied on, R8); otherwise at the latest 2 s after the stop (`STOP_CONFIRM_MS`; logcat adds `not confirmed by callback`). A new stop while an earlier one waits writes the earlier one first | sid |
 
 **De-duplication (K5).**
 - The first error of a run is written immediately.
@@ -717,6 +765,10 @@ enforces this (§7.1).
   4. `startAdvertisingSet`;
   5. `onAdvertisingSetStarted(SUCCESS)`.
   There is no fixed delay anywhere on this path.
+- **Wake locks on the start path (R1).** On countdown expiry the countdown lock is kept until the controller sees
+  the first `AdvertisingStarted`/`AdvertisingFailed`. The broadcaster holds its own lock from the moment it handles
+  `Start` until the start callback (or watchdog). So from expiry to "on air" there is no instant without a wake
+  lock (tested in `ControllerBroadcasterIntegrationTest`).
 - **Stop path.** `StopSos` (hold-to-stop, [87D C3]; `ImOk` only acts in Countdown) → reducer → persist →
   `broadcaster.stop()` → `stopAdvertisingSet(cb)` → `onAdvertisingSetStopped`.
 - **Logcat markers** (tag `CONNECT`, debug only, D19):
@@ -741,7 +793,8 @@ enforces this (§7.1).
 | Permissions, API 31+ | `BLUETOOTH_ADVERTISE` for `startAdvertisingSet` and all `AdvertisingSet` methods; `BLUETOOTH_CONNECT` for adapter state and the state broadcast | Both declared; a pre-check gives `PERMISSION_MISSING`; every call in `try/catch (SecurityException)` |
 | Permissions, API 26–30 | `BLUETOOTH` + `BLUETOOTH_ADMIN` (install-time, maxSdk 30) | Declared; nothing to request |
 | Runtime revoke | Android kills the app process when a runtime permission is revoked | Restore path: D8 + K5 (§7.2 step 10) |
-| `AdvertisingSet` API | Documented as API 26; `startAdvertisingSet(…, int duration, int maxEvents, callback, Handler)` exists [api37] | Used directly; no compat library; `lintDebug` NewApi at 88.5 checks minSdk 26 |
+| `AdvertisingSet` API | Documented as API 26; `startAdvertisingSet(…, int duration, int maxEvents, callback, Handler)` exists [api37] | Used directly with a `Handler` on a dedicated `HandlerThread` (R13); no compat library; `lintDebug` NewApi checks minSdk 26 |
+| Wake lock | `WAKE_LOCK` already declared (OSP-87) | `PARTIAL_WAKE_LOCK` `connect:sos-broadcast`, timed ≤ 10 s per acquire, reference counting off, only while one operation is in flight (R1 b) |
 | `INTERVAL_*`, `TX_POWER_*` | 160/400/1600; HIGH = 1, MEDIUM = −7, LOW = −15, ULTRA_LOW = −21 dBm [api37] | §4.2.1, Q1 |
 | `setAdvertisingParameters` while enabled | Believed to fail unless the set is disabled first | K1 sequence disables first; the status is checked |
 | `setAdvertisingData` while enabled (legacy) | Believed allowed (in-place update) **[verify, step 6]** | A failure status → §4.6.3 |
@@ -855,12 +908,15 @@ class BleSosBroadcaster(
     clock: MonotonicClock,
     wallClock: () -> Long,
     log: AppLogger,
+    wakeLock: BroadcastWakeLock,                 // R1 b
     txPowerLevel: Int = TX_POWER_HIGH_DBM,       // Q1
+    buildPacket: (SosActive, PacketInputs, Int, Long) -> ByteArray = PacketBuilder…, // R3/R4 test seam
 ) : SosBroadcaster {
     /** §3.5: starts the actor; events go to [sink] (= controller::send). Idempotent. */
     fun attach(sink: (SosEvent) -> Unit)
     override fun start(active: SosState.SosActive)   // trySend only
     override fun update(active: SosState.SosActive)  // trySend only
+    override fun heartbeatUpdate(active: SosState.SosActive)  // trySend only (R12)
     override fun stop()                              // trySend only
     companion object {
         const val HEARTBEAT_MS = 300_000L
@@ -869,8 +925,20 @@ class BleSosBroadcaster(
         const val OP_TIMEOUT_MS = 5_000L
         const val INPUTS_TIMEOUT_MS = 1_000L
         const val TX_POWER_HIGH_DBM = 1          // = AdvertisingSetParameters.TX_POWER_HIGH, checked in a test
+        const val WAKE_LOCK_MS = 10_000L         // R1 b, = BroadcastWakeLock.MAX_TIMEOUT_MS
+        const val STOP_CONFIRM_MS = 2_000L       // R8
+        const val LADDER_RESET_LIVE_MS = 60_000L // R7
     }
 }
+
+interface BroadcastWakeLock { fun acquire(timeoutMs: Long); fun release() }   // R1 b; MAX_TIMEOUT_MS = 10 000
+object LegacyAdvertisement {                                                  // R4, R11
+    fun parameters(params: AdvParams): LegacySetParameters  // legacy, !connectable, !scannable, !includeTxPower
+    fun data(manufacturerData: ByteArray): LegacyAdvertiseData  // 0xFFFF only, no name, no TX power
+    fun fits(manufacturerData: ByteArray): Boolean          // 4 + data ≤ 31
+}
+// sos/standby/Ports.kt (ours): SosBroadcaster gets a default method (R12)
+//   fun heartbeatUpdate(active: SosState.SosActive) = update(active)
 ```
 
 Android adapters (`sos/broadcast/system/`, `readiness/system/`):
@@ -878,6 +946,8 @@ Android adapters (`sos/broadcast/system/`, `readiness/system/`):
 class AndroidBleAdvertiser(context: Context, log: AppLogger) : BleAdvertiserPort   // one AdvertisingSetCallback per generation
 class AndroidBluetoothStateSource(context: Context) : BluetoothStateSource
 class AndroidBatteryReader(context: Context) : BatteryReader
+class AndroidBroadcastWakeLock(context: Context) : BroadcastWakeLock               // R1 b
+internal fun startPreflight(…): BleFailure?; internal fun bleFailureOf(e): BleFailure; internal class GenerationTable<T>  // R11
 internal fun radioStateOf(adapterState: Int): RadioState                          // readiness/system/BluetoothRadioStates.kt
 internal fun bleStatusOf(code: Int): BleStatus                                    // AndroidBleAdvertiser.kt, `when` over constants
 ```
@@ -892,6 +962,9 @@ internal fun bleStatusOf(code: Int): BleStatus                                  
 | `readiness/system/AndroidReadinessProbe.kt:148–157` | `radioState(adapter)` body → `radioStateOf(adapter.state)` inside the existing `try/catch`. Behaviour unchanged (`AndroidReadinessProbe` has no JVM test; covered by the new `BluetoothRadioStatesTest` and existing readiness tests) |
 | `readiness/system/BluetoothRadioStates.kt` | New (shared mapping) |
 | `sos/standby/SosReducer.kt` (+ maybe `ReduceContext`, `StandbySosController.context()`) | **Only if Q2 is answered (b) or (c)** |
+| `sos/standby/SosMachine.kt`, `SosReducer.kt`, `StandbySosController.kt` (review fixes, §12.4) | R1 a: new effect `DisarmCountdownKeepWakeLock` from `expireOrHelp` only; the controller keeps the countdown lock until the first broadcast result or leaving SosActive. R9: keep rule on `AdvertisingFailed`. R12: `BroadcastUpdate(active, heartbeat)` routed to `heartbeatUpdate` |
+| `sos/standby/Ports.kt` (review fix R12) | `SosBroadcaster.heartbeatUpdate(active)` default method (= `update`). Implemented only by `BleSosBroadcaster` and our test `FakeBroadcaster` |
+| `sos/standby/StandbyModule.kt` (review fix R1 b) | passes `AndroidBroadcastWakeLock(appContext)` to the broadcaster |
 | Tests: `app/src/test/.../sos/standby/StandbyTestDoubles.kt` | Unchanged; `FakeBroadcaster` still serves controller tests |
 
 ### 6.3 Teammate files
@@ -934,7 +1007,7 @@ Test doubles live in `app/src/test/java/com/connect/mobile/sos/broadcast/Broadca
 | Test class | Named tests (Jira test AC in bold) |
 |---|---|
 | `IntervalPolicyTest` (**adaptive interval policy**) | `firstTenMinutesLowLatency`; `exactlyTenMinutesIsBalanced`; `batteryThirtyGivesLowPowerEvenInFirstTenMinutes`; `batteryThirtyOneIsTimePhase`; `latchHoldsAtThirtyFiveAndReleasesAtThirtySix`; `unknownBatteryNeverEntersLowPowerButKeepsLatch`; `phaseConstantsMatchAndroidJar` (160/400/1600 vs `AdvertisingSetParameters.INTERVAL_*`, `TX_POWER_HIGH == 1`) |
-| `RetryPolicyTest` | One case per row of §4.6.3 (including `ALREADY_STARTED → INTERNAL_ERROR`, `IllegalArgument → DATA_TOO_LARGE`, `NoAdvertiser → INTERNAL_ERROR` (transient, Q5)); `ladderIs5s15s60sThenNull`; `permissionHasNoLadder`; `permanentNeverRetries` |
+| `RetryPolicyTest` | One case per row of §4.6.3 (including `ALREADY_STARTED → INTERNAL_ERROR`, `IllegalArgument → INTERNAL_ERROR` (transient, R4), `NoAdvertiser → INTERNAL_ERROR` (transient, Q5)); `dataTooLargeStatusStaysPermanent`; `ladderIs5s15s60sThenNull`; `permissionHasNoLadder`; `permanentNeverRetries` |
 | `PacketBuilderTest` | `manufacturerDataIsCnPlus18`; `fieldsComeFromSources` (sid, seq, ttl 5, hop 0, baro 0xFFFF, INCONCLUSIVE, seg 0/1); `batteryIsCopiedUnrounded` (37 → 37); `durationIsWholeMinutesFromStart`; `negativeWallDeltaGivesZeroDuration`; `durationClampsAt65535`; `headcountClamped`; **`noProfileGivesZeroHealthBytes`** (bytes 17–19 of the manufacturer data = 00 00 00); **`withdrawnConsentZeroesNextPacket`** (all consents → all null) |
 | `BleSosBroadcasterTest` (virtual time) | `startEnqueuesWithoutBlocking` (no radio call before the actor runs); `startBeforeAttachIsBufferedAndRunsOnAttach`; `startRequestsLegacyNonConnectableSet` (phase LOW_LATENCY, TX 1 dBm, cached bytes = builder output); `startBroadcastsTheGivenSessionId`; `successSendsAdvertisingStartedOnce`; `updateUsesSetAdvertisingDataOnSameSet` (no stop/start, same generation); `updatesDuringPendingOpAreCoalesced`; `rotationIsAppliedInPlaceAndKeepsPhase`; `phaseSwitchesToBalancedAtTenMinutes`; `phaseChangeDisablesSetsParamsEnablesSameSet` (call order); `lowBatteryInFirstTenMinutesSwitchesToLowPower`; `restoreTwelveMinutesAfterStartBeginsInBalanced`; `wallClockJumpDuringSosDoesNotMovePhase`; **`heartbeatFiresFiveMinutesAfterLastSeqChange`**; **`heartbeatResetsOnProfileUpdate`**; **`heartbeatContinuesWhileBluetoothOff`**; `heartbeatCancelledOnStop`; `heartbeatLatenessIsLogged`; `inputsTimeoutFailsClosedAndShortensHeartbeat`; `inputsFailureFailsClosed` (health NONE, headcount last-known); `btOffSendsBluetoothOffAndLogsInterrupted`; `btOnCreatesNewSetWithSameSessionAndSeq`; **`resumeAfterBtOnReusesCachedBytes`** (frozen-bytes invariant); `startWhileRadioOffWaitsForOn`; `transientRetriesAt5s15s60sThenOnHeartbeat`; `permissionRetriesOnlyOnHeartbeat`; `permanentErrorNeverRetries`; `failedUpdateRecreatesSetWithCachedBytes`; `watchdogTurnsMissingCallbackIntoInternalError`; `stopCancelsPendingRetryAndTimers`; `staleCallbackAfterStopIsIgnored`; `lateStartSuccessAfterStopIsStoppedAtOnce`; `newSosAfterStopResetsEverything`; `failureEventSentOnEveryAttempt`; `receiverOpenOnlyWhileActive` (observe on start, close on stop); `errorReassertedOnHeartbeatWhileOffAir` (BT off, then a D8-style clear by #4: the next heartbeat re-sends `AdvertisingFailed(BLUETOOTH_OFF)`) |
 | `BroadcastLogTest` (**broadcast logger**) | `recordsHaveSchemaV1AndBothClocks`; `identicalConsecutiveErrorsWrittenOnceWithCount`; `differentErrorEndsRun`; **`logNeverContainsHealthData`**: run a whole session with a profile that has **every** consent and value set and parse every line. Assert the key set ⊆ §4.7.3, no key `consent`/`health`/`headcount`, and no line contains the hex of payload bytes 15–17 or the full manufacturer data. Also `apiHasNoByteOrHealthParameters` (reflection over `BroadcastLog` methods) |
@@ -942,6 +1015,13 @@ Test doubles live in `app/src/test/java/com/connect/mobile/sos/broadcast/Broadca
 | `BluetoothRadioStatesTest` | the four `STATE_*` + unknown → `RadioState` |
 | `BroadcastPurityTest` | `sos/broadcast/` (excluding `system/`) has no `android.*`/`androidx.*` imports; allowed app imports: `sos.`, `protocol.`, `readiness.RadioState`, `auth.grant.MonotonicClock`, `util.AppLogger` |
 | Unchanged and still passing | `SosReducerTest`, `SosRestoreTest`, `StandbySosControllerTest` (uses `FakeBroadcaster`), `SosControllerContractTest`, `AdvertisementBudgetTest`, all readiness tests |
+| Review fixes (§12.4) in `BleSosBroadcasterTest` | R2: `cancellationFromInputsIsAnInputFailureAndActorSurvives`, `nestedTimeoutInsideInputsIsAnInputFailureAndActorSurvives`, `buildExceptionAtStartReportsErrorKeepsHeartbeatAndRecovers`; R3: `buildFailureWhileLiveKeepsOldBytesAndIsNotPermanent`, `buildFailureIsClearedByTheNextSuccessfulDataOp`; R4: `oversizedPacketIsPermanentDataTooLargeWithoutAndroidCall`, `packetOfExactly31BytesIsSentToAndroid`, `illegalArgumentFrom{Start,ParamsDuringPhaseChange,SetData}…Transient`; R5: `illegalStateWhileRadioOnIsTransientNotBluetoothOff`, `unknownRadioReadAtStartStillAttempts`, `radioNotOnWhileReadIsUnknownWaitsForOn`; R6: `firstTransientErrorAfterLongPermissionRunStartsTheLadderAt5s`; R7: `setDroppedRightAfterEachStartEscalatesTheLadder`, `setLostAfterAMinuteOnAirRestartsTheLadder`; R8: `stopDuringStartLogsStoppedAtOnceWithoutCallback`, `stopOfLiveSetWithoutCallbackLogsStoppedAfterBoundedWait`, `stopCallbackBeforeTheBoundLogsOnceAndCancelsTheWait`, `stopDuringPhaseChangeLogsStoppedOnce`, `everyStopGetsItsOwnStoppedRecordEvenWhenTheyOverlap`; R12: `profileUpdateRacingTheHeartbeatIsNotLabelledAsHeartbeat`, `profileUpdateWhileOffAirIsNotARetryPoint`; R11: `stopDuringEachPhaseChangeStepStopsTheSameSetAndIgnoresLateCallbacks`, `watchdogFiresInEveryOpState`, `phaseTimerDuringStartIsAppliedAfterSuccess`, `phaseTimerDuringDataOpRunsAfterTheDataOp`, `phaseChangeAlwaysKeepsHighTxPower`, `syncFailureOfDisableTearsDownAndFollowsLadder`, `btOffDuringPhaseChangeThenOnRecreatesWithCurrentPhase`, `ensureWithDifferentSeq…`, `lowBatteryLatchHoldsBetween31And35Percent`, `lowBatteryLatchIsNotCarriedAcrossARestore` |
+| `BroadcastWakeLockTest` (R1 b) | held while a start, each phase-change step, a data update, a retry or a recovery start is in flight, and while inputs are read; released on success, sync failure, callback failure, watchdog, stop, stale callback and BT off; every acquire ≤ 10 s and no hold interval > 10 s; a throwing lock never stops broadcasting |
+| `LegacyAdvertisementTest` (R11, R4) | every phase: legacy, non-connectable, non-scannable, no TX field, `TX_POWER_HIGH`; data: 0xFFFF only, no name, no TX power; the real packet is 24 bytes; 31-byte boundary |
+| `system/BleAdvertiserRulesTest` (R11) | preflight order and every Q5 / permission branch; SDK exception mapping; generation table pruning at 16 and same-callback removal |
+| `ControllerBroadcasterIntegrationTest` (R11.4) | real `StandbySosController` + real `BleSosBroadcaster` wired like `StandbyModule`: countdown expiry goes on air with no instant without a wake lock (R1); the countdown lock is released on failure too; heartbeat round trip (persisted seq, in-place data, `hb` label); Q2 (c) + R9 BT toggle while the host is down; host start while off air; `StopSos` |
+| `SosReducerTest`, `StandbySosControllerTest`, `JsonlBroadcastLogWriterTest` (review fixes) | R1 a: `expiryKeepsWakeLockUntilAdvertising{Started,Failed}`, `needHelpAlsoKeepsWakeLockUntilBroadcastResult`, `stopSosBeforeBroadcastResultReleasesWakeLock`, `manualSosFromCountdownStillReleasesAtOnce`; R9: `permissionMissingSurvivesBluetoothOffThenStartedWhileHostIsDown`, `permissionMissingSurvivesBluetoothToggleWhileHostIsDown`; R12: `heartbeatUpdateIsRoutedSeparatelyFromProfileUpdate`; R15: `failedRotationTruncatesCurrentFileAndLoggingContinues` |
+| Residual gap (R11) | the Builder mapping itself, `stop()` with a null advertiser and the HandlerThread delivery need Android classes (no Robolectric/Mockito): device steps 1, 3, 8, 9 |
 
 ### 7.2 Physical phone (S24+, API 36, debug build of branch `OSP-88`; each step: do → expected)
 Preparation: install the debug build, BT on, the three BT permissions and notifications granted.
@@ -953,29 +1033,51 @@ Log file: `adb shell run-as com.connect.mobile cat files/broadcast_log.jsonl`.
    - JSONL `start` and `on_air` lines with `ph:"LOW_LATENCY"`, `iv:100`, `tx` and `bat`;
    - `adb shell dumpsys bluetooth_manager` lists one advertiser for `com.connect.mobile`: legacy, non-connectable,
      interval 160 (100 ms). **[verify the dumpsys format; record what it shows]**
+   - **Mandatory record (review R11.2):** copy the advertiser block from `dumpsys` into the report and mark each of
+     legacy, connectable = false, scannable = false, include TX power = false, no device name, TX power level
+     HIGH. These flags are set by the adapter's Builder mapping, which JVM tests cannot exercise. If `dumpsys`
+     does not show a flag, step 12 or 13 becomes mandatory for that flag.
+   - logcat `ble onAdvertisingSetStarted gen=… status=0` arrives (callbacks on the `connect-ble-callbacks`
+     thread, R13).
    - The SOS screen shows the broadcast as on (no `advertisingError`).
-2. **AC-01 start, screen locked, 3 runs:**
-   - debug trigger, power button, no answer;
-   - pass if `onair − expire` ≤ 5000 ms each time.
+2. **AC-01 start, screen locked, 3 runs (review R1):**
+   - phone **unplugged**, screen **off** (power button) for the whole countdown; debug trigger, no answer;
+   - pass if `onair − expire` ≤ 5000 ms each time;
+   - logcat shows `sos countdown wake lock released: broadcast result` after `AC01 onair` (the countdown lock is
+     kept until the first broadcast result, R1 a).
 3. **AC-01 stop, 3 runs:**
    - hold-to-stop;
    - pass if `stopped −` the logcat time of `sos StopSos` ≤ 5 s;
    - `dumpsys` shows no advertiser of ours;
    - JSONL `stop` and `stopped` lines.
    - Once: stop **during** start (stop immediately after Manual SOS) → no advertiser remains (§4.6.4 stray-success
-     rule).
+     rule). The JSONL `stopped` line and `AC01 stopped` come at once (R8: no callback is relied on). For a stop of a
+     live set without `onAdvertisingSetStopped`, logcat shows `not confirmed by callback` and `stopped` at most
+     2 s after `stop`: record whether that note ever appears.
 4. **Phase switch:**
-   - keep an SOS running for 11 min (screen on, plugged in, so no deep sleep);
+   - run (a): keep an SOS running for 11 min (screen on, plugged in, so no deep sleep);
    - JSONL `phase` with `from:"LOW_LATENCY"`, `ph:"BALANCED"`, `iv:250` at about 10 min;
    - `dumpsys` shows interval 400;
-   - logcat shows the `onAdvertisingEnabled(false)` → `(true)` gap: record it (K1 gap).
-5. **Low battery (K2):**
-   - `adb shell dumpsys battery unplug; adb shell dumpsys battery set level 25` during SOS;
-   - wait ≤ 5 min (next heartbeat) → `phase` to `LOW_POWER`, `iv:1000`;
-   - `set level 33` → still LOW_POWER; `set level 40` → back to the time phase;
-   - then `adb shell dumpsys battery reset`.
-   - **[verify]** whether `getIntProperty(CAPACITY)` follows `dumpsys battery set`. If not, record it and rely on
-     `IntervalPolicyTest` + `BleSosBroadcasterTest`.
+   - logcat shows the `onAdvertisingEnabled(false)` → `(true)` gap: record it (K1 gap; the `offair=` value).
+   - run (b) (review R1 b): the same with the phone **unplugged**, screen **off**, and
+     `adb shell dumpsys deviceidle force-idle` after the SOS starts (`adb shell dumpsys deviceidle unforce` at the
+     end). Expect the `phase` record, no `error` with `op:"watchdog"`, and record the `offair=` gap. A gap far
+     above run (a) or a watchdog error means the per-operation wake lock does not cover the 3-step change.
+5. **Low battery (K2) (review R14).** `AndroidBatteryReader` reads `BATTERY_PROPERTY_CAPACITY`, which comes from
+   healthd. `dumpsys battery set level N` is believed to change only the BatteryService view (the sticky intent),
+   so it may **not** move K2 **[unverified]**. The JSONL `bat` value shows what the reader really got, so the step
+   checks itself:
+   - (a) Quick check: `adb shell dumpsys battery unplug; adb shell dumpsys battery set level 25` during SOS; wait
+     ≤ 5 min (next heartbeat). If the `update` record shows `bat:25`: expect `phase` to `LOW_POWER`, `iv:1000`;
+     `set level 33` → still LOW_POWER; `set level 40` → back to the time phase. Then `adb shell dumpsys battery
+     reset`.
+   - (b) If `bat` still shows the real level, (a) did not reach healthd; use the method that really drives K2:
+     discharge the phone to about 33 % (unplugged, screen on), start an SOS and keep it running unplugged until the
+     real level crosses 30 % → at the next heartbeat `phase` to `LOW_POWER` with `bat` ≤ 30. Then plug in: at
+     31–35 % it stays LOW_POWER, at ≥ 36 % it returns to the time phase. Record the `bat` values and `phase` lines.
+   - (c) If neither is possible in the session, record that and rely on `IntervalPolicyTest` and
+     `BleSosBroadcasterTest` (`lowBatteryInFirstTenMinutesSwitchesToLowPower`,
+     `lowBatteryLatchHoldsBetween31And35Percent`, `lowBatteryLatchIsNotCarriedAcrossARestore`).
 6. **In-place update:**
    - during SOS wait for a heartbeat;
    - JSONL `update` (`hb:true`, `seq` + 1) with no `stop`/`on_air` in between;
@@ -1052,7 +1154,8 @@ Checkpoints (commands run in `connect-mobile/`):
 ---
 
 ## 9. Risks and known limits
-- **No wake lock in SosActive (D18).**
+- **No long wake lock in SosActive (D18).** Only the per-operation broadcaster lock (≤ 10 s) and the countdown
+  lock until the first broadcast result exist (§12.4 R1).
   - Heartbeat, phase and retry timers can be late in deep sleep, so battery and duration refresh late.
   - The beacon itself is believed to continue, because the controller is offloaded **[verify]**.
   - Measured in step 7; options in Q3.
@@ -1212,3 +1315,48 @@ Checkpoints (commands run in `connect-mobile/`):
   removed or reworded. Nothing else in that file changes; Kerem's lines are untouched.
 - **C9 (OSP-91 `ProfileChanged` sent before `store.write()`)**: the user tells Cansu; it must be fixed before the
   K3 wiring, not in OSP-88.
+
+### 12.4 Review fixes (user, 2026-12-06; after the independent review R1–R15; override any conflicting text above)
+- **R1 (High) — approved (a) + (b).** This narrowly amends D18 and §12.3 Q3 ("no wake lock"): there is still no
+  wake lock for the whole SosActive and no timer ever holds one.
+  - (a) Countdown expiry (`expireOrHelp`: `CountdownExpired`, the expire token, `NeedHelp`) emits the new effect
+    `DisarmCountdownKeepWakeLock`: the timer is cancelled but the countdown lock is **not** released. The
+    controller releases it on the first `AdvertisingStarted` or `AdvertisingFailed`, or when the state leaves
+    SosActive (`StopSos`), whichever comes first. It stays bounded by its existing timed acquire (remaining +
+    `WAKE_LOCK_MARGIN_MS` = 15 s); no longer lock is taken. `ManualSos` from Countdown and every other OSP-87
+    transition are unchanged.
+  - (b) New pure port `BroadcastWakeLock` and `system/AndroidBroadcastWakeLock` (`PARTIAL_WAKE_LOCK`
+    `connect:sos-broadcast`, timed, reference counting off, ≤ 10 s per acquire). It covers every multi-step or
+    asynchronous broadcaster operation: session start and recovery starts, each step of the K1 phase change, data
+    updates and every retry attempt. It is released when the operation completes, fails, is superseded or stale,
+    or on stop, and is never held between operations (§3.3).
+- **R2 (Medium).** The actor never dies: a `CancellationException` is rethrown only when the actor's own scope is
+  no longer active (otherwise it is a command or input failure, fail closed). The packet build catches every
+  `Exception`. The heartbeat is armed before the build. A failed build reports `AdvertisingFailed(INTERNAL_ERROR)`
+  (if no other error is shown) and a JSONL `error` with `op:build` instead of leaving a silent session.
+- **R3.** A build failure is not a permanent session error (no `s.error`, no ladder); old bytes stay; the 30 s
+  heartbeat rebuilds; the next successful data op sends `AdvertisingStarted`.
+- **R4 — fix.** Own size check before Android (manufacturer AD 4 + data > 31 bytes → `DATA_TOO_LARGE`,
+  permanent; Flags not counted). Every `IllegalArgumentException` thrown by Android (`startAdvertisingSet`,
+  `setAdvertisingData`, `setAdvertisingParameters`, enable) is transient `INTERNAL_ERROR` (5 s / 15 s / 60 s, then
+  every heartbeat). The callback status `ADVERTISE_FAILED_DATA_TOO_LARGE` stays permanent (K5).
+- **R5.** `BLUETOOTH_OFF` only when the radio is really off: a re-read that says ON makes it transient
+  `INTERNAL_ERROR`; an unreadable radio (`UNKNOWN`) still attempts (the adapter checks the radio itself).
+- **R6.** The consecutive-failure count is per error class.
+- **R7.** A success does not reset the ladder; losing a set that was on air for ≥ 60 s does (§4.6.4).
+- **R8.** `stopped` + `AC01 stopped` on every stop path: at once with no set or a set still starting, otherwise on
+  the callback or after 2 s (§4.7.4).
+- **R9 — fix.** While the host is not running, `PERMISSION_MISSING` is kept on any `AdvertisingFailed` (and, as
+  before, on `AdvertisingStarted`). Q2 (c) is unchanged: `hostStarted` clears it and emits `BroadcastStart(active)`
+  with the same sessionId/seq (§4.6.5).
+- **R10 — not touched.** `FakeSosController.kt` (Kerem) still clears every error on `AdvertisingStarted` and has no
+  `hostStarted` ensure; aligning it needs Kerem's approval. Recorded as a note for Kerem.
+- **R11.** Tests added (§7.1): the pure set spec (legacy, non-connectable, non-scannable, no name, no TX field,
+  `TX_POWER_HIGH`), adapter rules, phase-change edge cases and a real controller + broadcaster integration test.
+  §7.2 step 1 now records the `dumpsys` flags (mandatory).
+- **R12.** `SosBroadcaster.heartbeatUpdate()` (default = `update`) and `BroadcastUpdate(heartbeat)`; only the
+  heartbeat's own update is logged `hb`/`late` and is the K5 heartbeat retry point. This amends E1
+  ("`SosBroadcaster` is unchanged") by one default method.
+- **R13.** Callbacks on a dedicated `HandlerThread` through the `Handler` overload (§3.3, §4.1.1).
+- **R14.** §7.2 step 5 checks itself through the JSONL `bat` value and has a real-discharge method.
+- **R15.** A failed log rotation truncates the current file, so logging does not stop for the rest of the process.
