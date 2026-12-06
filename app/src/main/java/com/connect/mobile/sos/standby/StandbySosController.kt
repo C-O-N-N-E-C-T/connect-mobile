@@ -160,7 +160,7 @@ class StandbySosController(
             is Command.Event -> applyTransition(SosReducer.reduce(machine, command.event, context()), command.event.name())
             is Command.Expire -> {
                 val t = SosReducer.expire(machine, command.deadlineElapsedMs, context())
-                // AC-01 (§7.2): bitiş anı; LoggingSosBroadcaster başlangıç anını loglar (fark ≤ 5 sn).
+                // AC-01 (§7.2): bitiş anı; BleSosBroadcaster başlangıç anını loglar (fark ≤ 5 sn).
                 if (!t.ignored) log.debug("AC01 expire=${clock.elapsedRealtimeMillis()}")
                 applyTransition(t, "Expire")
             }

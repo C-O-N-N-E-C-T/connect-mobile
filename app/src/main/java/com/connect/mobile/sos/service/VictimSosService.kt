@@ -41,8 +41,7 @@ import kotlinx.coroutines.launch
  * Bildirimde eylem düğmesi yoktur (D21); `onTaskRemoved` yoktur, yani son uygulamalardan kaydırmak nöbeti
  * durdurmaz.
  *
- * TODO(#9): Eren — SosActive'de AdvertisingSet ile SosCodec.encodeManufacturerData yayını (OSP-88,
- * `SosBroadcaster` arayüzü üzerinden).
+ * OSP-88: BLE yayını BleSosBroadcaster'dadır (SosBroadcaster üzerinden).
  */
 class VictimSosService : Service() {
     private var scope: CoroutineScope? = null

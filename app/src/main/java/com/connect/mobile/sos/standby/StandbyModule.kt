@@ -7,7 +7,13 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import com.connect.mobile.auth.grant.MonotonicClock
 import com.connect.mobile.readiness.ReadinessProbe
 import com.connect.mobile.readiness.StandbyReadiness
-import com.connect.mobile.sos.broadcast.LoggingSosBroadcaster
+import com.connect.mobile.sos.broadcast.BleSosBroadcaster
+import com.connect.mobile.sos.broadcast.JsonlBroadcastLog
+import com.connect.mobile.sos.broadcast.JsonlBroadcastLogWriter
+import com.connect.mobile.sos.broadcast.PacketInputsSource
+import com.connect.mobile.sos.broadcast.system.AndroidBatteryReader
+import com.connect.mobile.sos.broadcast.system.AndroidBleAdvertiser
+import com.connect.mobile.sos.broadcast.system.AndroidBluetoothStateSource
 import com.connect.mobile.sos.standby.system.AndroidCountdownWakeLock
 import com.connect.mobile.sos.standby.system.AppForegroundCallbacks
 import com.connect.mobile.sos.standby.system.AndroidStandbyHost
@@ -44,6 +50,29 @@ object StandbyModule {
     ): StandbySosController {
         val appContext = context.applicationContext
         val store = DataStoreSosStateStore(produceFile = { appContext.preferencesDataStoreFile(DataStoreSosStateStore.FILE_NAME) })
+        // OSP-88 (§3.5): yayıncı havuzsuz kurulur; denetleyici kurulduktan sonra attach() ile bağlanır. O ana
+        // kadar gelen start (ör. SosActive geri yüklemesi) kanalda bekler.
+        val broadcaster = BleSosBroadcaster(
+            // Denetleyiciden ayrı tek yazar: iki aktör birbirini bekletmez (§3.3).
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
+            radio = AndroidBleAdvertiser(appContext, log),
+            btState = AndroidBluetoothStateSource(appContext),
+            battery = AndroidBatteryReader(appContext),
+            // K3: OSP-91 birleşene kadar "profil yok" (1 kişi, sağlık 00 00 00).
+            inputs = PacketInputsSource.NO_PROFILE,
+            broadcastLog = JsonlBroadcastLog(
+                writer = JsonlBroadcastLogWriter(
+                    dir = appContext.filesDir,
+                    scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1)),
+                    log = log,
+                ),
+                wallClock = System::currentTimeMillis,
+                clock = monotonicClock,
+            ),
+            clock = monotonicClock,
+            wallClock = System::currentTimeMillis,
+            log = log,
+        )
         val controller = StandbySosController(
             // Tek yazar: aktör ve zamanlayıcı aynı tek iş parçacıklı görünümde sırayla çalışır (§3.3).
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
@@ -54,13 +83,14 @@ object StandbyModule {
             host = AndroidStandbyHost(appContext, standbyReadiness),
             wakeLock = AndroidCountdownWakeLock(appContext),
             alert = NotifierCountdownAlert(SosAlertNotifier(appContext)),
-            broadcaster = LoggingSosBroadcaster(log, monotonicClock),
+            broadcaster = broadcaster,
             selfCheck = WorkManagerSelfCheckScheduler(appContext),
             log = log,
             // Review N3: tam hazırlık okuması yerine tek PowerManager çağrısı; okunamazsa probe'a düşülür.
             batteryExemptNow = { batteryExempt(appContext) ?: readinessProbe.snapshot().ignoringBatteryOptimizations },
             healthAlerts = NotificationHealthAlerts(StandbyNotifications(appContext)),
         )
+        broadcaster.attach(controller::send)
         // Review M2: ekran ön plana gelince servis yoksa yeniden başlatılır (applicationContext = Application).
         (appContext as? Application)?.registerActivityLifecycleCallbacks(AppForegroundCallbacks(controller))
         return controller
