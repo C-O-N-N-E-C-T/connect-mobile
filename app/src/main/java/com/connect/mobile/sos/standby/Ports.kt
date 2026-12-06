@@ -65,6 +65,12 @@ interface SosBroadcaster {
     fun start(active: SosState.SosActive)
     fun update(active: SosState.SosActive)
     fun stop()
+
+    /**
+     * OSP-88 review R12: #9'un kendi kalp atışının yol açtığı güncelleme (D9). Yalnızca yayın günlüğündeki
+     * `hb`/`late` etiketi ve K5 yeniden deneme noktası için ayrıdır; varsayılanı [update].
+     */
+    fun heartbeatUpdate(active: SosState.SosActive) = update(active)
 }
 
 /**

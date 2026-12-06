@@ -308,7 +308,8 @@ class StandbySosController(
                     SosEffect.ShowAlert -> alert.show()
                     SosEffect.CancelAlert -> alert.cancel()
                     is SosEffect.BroadcastStart -> broadcaster.start(effect.active)
-                    is SosEffect.BroadcastUpdate -> broadcaster.update(effect.active)
+                    is SosEffect.BroadcastUpdate ->
+                        if (effect.heartbeat) broadcaster.heartbeatUpdate(effect.active) else broadcaster.update(effect.active)
                     SosEffect.BroadcastStop -> broadcaster.stop()
                     SosEffect.ScheduleSelfCheck -> selfCheck.schedule()
                     SosEffect.CancelSelfCheck -> selfCheck.cancel()

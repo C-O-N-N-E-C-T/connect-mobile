@@ -118,7 +118,7 @@ class SosReducerTableTest(
                     SosEvent.StopSos -> ok(R.STANDBY, BroadcastStop)
                     SosEvent.ProfileChanged, SosEvent.Heartbeat -> {
                         val next = R.active.copy(seq = 6)
-                        ok(SosMachine(next, true), BroadcastUpdate(next))
+                        ok(SosMachine(next, true), BroadcastUpdate(next, heartbeat = e == SosEvent.Heartbeat))
                     }
                     SosEvent.AdvertisingStarted -> ok(R.ACTIVE, persist = false)
                     is SosEvent.AdvertisingFailed ->
@@ -215,7 +215,13 @@ class SosReducerTest {
         assertEquals(R.active.seq + 1, next.seq)
         assertEquals(R.active.startedAtEpochMs, next.startedAtEpochMs)
         assertTrue(t.persist)
-        assertEquals(listOf(BroadcastUpdate(next)), t.effects)
+        assertEquals(listOf(BroadcastUpdate(next, heartbeat = true)), t.effects)
+    }
+
+    /** OSP-88 R12: profil güncellemesi kalp atışı olarak etiketlenmez. */
+    @Test fun profileChangedUpdateIsNotMarkedAsHeartbeat() {
+        val t = SosReducer.reduce(R.ACTIVE, SosEvent.ProfileChanged, ctx)
+        assertEquals(listOf(BroadcastUpdate(t.next.state as SosState.SosActive, heartbeat = false)), t.effects)
     }
 
     @Test fun heartbeatIgnoredInOffStandbyCountdown() {
@@ -233,7 +239,7 @@ class SosReducerTest {
         val next = t.next.state as SosState.SosActive
         assertEquals(R.NEW_SID, next.sessionId)
         assertEquals(0, next.seq)
-        assertEquals(listOf(BroadcastUpdate(next)), t.effects)
+        assertEquals(listOf(BroadcastUpdate(next, heartbeat = true)), t.effects)
     }
 
     @Test fun profileChangedAt65535RotatesSession() {

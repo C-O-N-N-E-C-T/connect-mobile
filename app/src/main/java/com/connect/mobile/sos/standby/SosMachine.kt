@@ -38,7 +38,8 @@ sealed interface SosEffect {
     data object ShowAlert : SosEffect
     data object CancelAlert : SosEffect
     data class BroadcastStart(val active: SosState.SosActive) : SosEffect
-    data class BroadcastUpdate(val active: SosState.SosActive) : SosEffect
+    /** @param heartbeat OSP-88 R12: güncellemeyi #9'un kalp atışı doğurdu (yayıncı günlüğü doğru etiketlesin). */
+    data class BroadcastUpdate(val active: SosState.SosActive, val heartbeat: Boolean = false) : SosEffect
     data object BroadcastStop : SosEffect
     data object ScheduleSelfCheck : SosEffect
     data object CancelSelfCheck : SosEffect

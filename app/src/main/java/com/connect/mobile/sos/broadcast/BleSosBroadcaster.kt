@@ -63,7 +63,7 @@ class BleSosBroadcaster(
 
     private sealed interface Cmd {
         data class Start(val active: SosState.SosActive) : Cmd
-        data class Update(val active: SosState.SosActive) : Cmd
+        data class Update(val active: SosState.SosActive, val heartbeat: Boolean) : Cmd
         data object Stop : Cmd
         data class Radio(val epoch: Int, val state: RadioState) : Cmd
         data class Started(val gen: Int, val status: BleStatus, val txDbm: Int) : Cmd
@@ -186,7 +186,12 @@ class BleSosBroadcaster(
     }
 
     override fun update(active: SosState.SosActive) {
-        commands.trySend(Cmd.Update(active))
+        commands.trySend(Cmd.Update(active, heartbeat = false))
+    }
+
+    /** R12: #4 kalp atışının güncellemesini ayrı bildirir; günlük etiketi yarışa bağlı kalmaz. */
+    override fun heartbeatUpdate(active: SosState.SosActive) {
+        commands.trySend(Cmd.Update(active, heartbeat = true))
     }
 
     override fun stop() {
@@ -199,7 +204,7 @@ class BleSosBroadcaster(
         try {
             when (cmd) {
                 is Cmd.Start -> onStart(cmd.active)
-                is Cmd.Update -> onUpdate(cmd.active)
+                is Cmd.Update -> onUpdate(cmd.active, cmd.heartbeat)
                 Cmd.Stop -> onStop()
                 is Cmd.Radio -> onRadio(cmd.epoch, cmd.state)
                 is Cmd.Started -> onSetStarted(cmd.gen, cmd.status, cmd.txDbm)
@@ -267,7 +272,7 @@ class BleSosBroadcaster(
         val s = session
         if (s != null && s.startedAtEpochMs == active.startedAtEpochMs) {
             // Q2 (c): aynı SOS. Aynı (sid, seq) ise yalnızca "yayında olduğundan emin ol".
-            if (s.current.sessionId != active.sessionId || s.current.seq != active.seq) onUpdate(active)
+            if (s.current.sessionId != active.sessionId || s.current.seq != active.seq) onUpdate(active, heartbeat = false)
             ensureOnAir(s)
             return
         }
@@ -302,7 +307,7 @@ class BleSosBroadcaster(
         if (mayAttempt(s.radio)) attemptStart(s) else recordError(s, AdvertisingError.BLUETOOTH_OFF, LogOp.START)
     }
 
-    private suspend fun onUpdate(active: SosState.SosActive) {
+    private suspend fun onUpdate(active: SosState.SosActive, heartbeat: Boolean) {
         val s = session ?: run {
             log.debug("sos broadcast update ignored: idle")
             return
@@ -311,18 +316,19 @@ class BleSosBroadcaster(
         if (previous.sessionId == active.sessionId && previous.seq == active.seq) return
         s.current = active
         if (previous.sessionId != active.sessionId) broadcastLog.rotate(active.sessionId, previous.sessionId, active.seq)
-        val hb = s.heartbeatFired
-        s.heartbeatFired = null
+        // R12: gecikme yalnızca kalp atışının KENDİ güncellemesine yazılır (araya giren profil güncellemesine değil).
+        val hb = if (heartbeat) s.heartbeatFired else null
+        if (heartbeat) s.heartbeatFired = null
         val bat = readBattery(s)
         armHeartbeat(s, degraded = false)
         val degraded = buildBytes(s, active, bat)
         if (degraded) armHeartbeat(s, degraded = true)
         decidePhase(s, bat)
-        val note = UpdateNote(heartbeat = hb != null, lateMs = hb?.let { it.second - it.first }, bat = bat)
+        val note = UpdateNote(heartbeat = heartbeat, lateMs = hb?.let { it.second - it.first }, bat = bat)
         when (s.set) {
             SetState.None -> {
                 broadcastLog.update(active.sessionId, active.seq, s.phase, bat, onAir = false, note.heartbeat, note.lateMs)
-                if (hb != null) heartbeatRetryPoint(s)
+                if (heartbeat) heartbeatRetryPoint(s)
             }
             else -> {
                 s.pendingPhase = s.phase

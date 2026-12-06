@@ -59,7 +59,7 @@ object SosReducer {
             }
             SosEvent.ProfileChanged, SosEvent.Heartbeat -> if (s is SosState.SosActive) {
                 val next = SeqPolicy.next(s, ctx.newSessionId)
-                changed(m.copy(state = next), BroadcastUpdate(next))
+                changed(m.copy(state = next), BroadcastUpdate(next, heartbeat = e == SosEvent.Heartbeat))
             } else {
                 ignored(m, e)
             }

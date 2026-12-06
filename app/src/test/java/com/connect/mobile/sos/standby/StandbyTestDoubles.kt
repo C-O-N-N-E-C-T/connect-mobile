@@ -116,6 +116,14 @@ class FakeBroadcaster(private val calls: Calls, private val now: () -> Long = { 
         calls += "broadcast.update:seq=${active.seq}"
     }
 
+    /** OSP-88 R12: kalp atışı güncellemesinin seq'leri (çağrı listesi aynı kalır). */
+    val heartbeatSeqs = mutableListOf<Int>()
+
+    override fun heartbeatUpdate(active: SosState.SosActive) {
+        heartbeatSeqs += active.seq
+        update(active)
+    }
+
     override fun stop() {
         calls += "broadcast.stop"
     }

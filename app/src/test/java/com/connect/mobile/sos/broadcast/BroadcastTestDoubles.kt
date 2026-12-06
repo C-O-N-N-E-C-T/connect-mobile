@@ -231,7 +231,7 @@ class EchoController(var active: SosState.SosActive, var echoHeartbeat: Boolean 
         events += e
         if (e == SosEvent.Heartbeat && echoHeartbeat) {
             active = active.copy(seq = active.seq + 1)
-            broadcaster.update(active)
+            broadcaster.heartbeatUpdate(active)
         }
     }
 

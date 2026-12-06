@@ -1224,4 +1224,42 @@ class BleSosBroadcasterTest {
         advance(BleSosBroadcaster.STOP_CONFIRM_MS)
         assertEquals(listOf("stopped sid=${first.sessionId}", "stopped sid=${second.sessionId}"), rig.log.named("stopped"))
     }
+
+    // ---- review R12: kalp atışı etiketi yarışa bağlı değil ---------------------------------------------
+
+    @Test fun profileUpdateRacingTheHeartbeatIsNotLabelledAsHeartbeat() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(hb)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+        // #4'te Heartbeat'ten önce kuyrukta bekleyen ProfileChanged önce işlenir: önce profil (seq 1), sonra
+        // kalp atışının kendi güncellemesi (seq 2).
+        update(rig, rig.active.copy(seq = 1))
+        rig.radio.completeData()
+        runCurrent()
+        rig.broadcaster.heartbeatUpdate(rig.active.copy(seq = 2))
+        runCurrent()
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals(
+            listOf(
+                "update sid=${rig.active.sessionId} seq=1 ph=LOW_LATENCY bat=80 air=true hb=false late=null",
+                "update sid=${rig.active.sessionId} seq=2 ph=LOW_LATENCY bat=80 air=true hb=true late=0",
+            ),
+            rig.log.named("update"),
+        )
+    }
+
+    @Test fun profileUpdateWhileOffAirIsNotARetryPoint() = runTest {
+        val rig = started()
+        rig.radio.completeData() // yok sayılır (işlem yok)
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        rig.bt.state = RadioState.ON // ON yayını kaçtı
+        update(rig, rig.active.copy(seq = 1))
+        assertEquals(1, rig.radio.starts.size)
+        // Kalp atışının güncellemesi K5 yeniden deneme noktasıdır ve radyoyu yeniden okur.
+        advance(hb)
+        assertEquals(2, rig.radio.starts.size)
+    }
 }

@@ -571,4 +571,14 @@ class StandbySosControllerTest {
         assertNull(rig.active().advertisingError)
         assertEquals(before.sessionId, rig.broadcaster.started.last().sessionId)
     }
+
+    /** OSP-88 R12: kalp atışının güncellemesi yayıncıya ayrı yoldan gider; profil güncellemesi gitmez. */
+    @Test fun heartbeatUpdateIsRoutedSeparatelyFromProfileUpdate() = runTest {
+        val rig = Rig(this)
+        step(rig, SosEvent.ManualSos)
+        step(rig, SosEvent.ProfileChanged)
+        step(rig, SosEvent.Heartbeat)
+        assertEquals(listOf(2), rig.broadcaster.heartbeatSeqs)
+        assertEquals(listOf("broadcast.update:seq=1", "broadcast.update:seq=2"), rig.calls.list.filter { it.startsWith("broadcast.update") })
+    }
 }
