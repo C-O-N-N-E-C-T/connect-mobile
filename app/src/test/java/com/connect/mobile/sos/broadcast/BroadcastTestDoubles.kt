@@ -6,6 +6,7 @@ import com.connect.mobile.sos.AdvertisingError
 import com.connect.mobile.sos.SosEvent
 import com.connect.mobile.sos.SosState
 import com.connect.mobile.util.AppLogger
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -13,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 // OSP-88: BleSosBroadcaster testlerinin sahteleri (tasarım §7.1).
 
 /** Sanal zamanla ilerleyen monoton saat; [jump] CPU uykusunu (zamanlayıcı ilerlemeden saat ilerler) taklit eder. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class JumpClock(private val scheduler: TestCoroutineScheduler, private val base: Long = 3_600_000L) : MonotonicClock {
     var jump = 0L
     override fun elapsedRealtimeMillis(): Long = base + scheduler.currentTime + jump
