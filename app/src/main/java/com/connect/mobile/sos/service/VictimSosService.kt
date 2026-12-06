@@ -11,6 +11,7 @@ import com.connect.mobile.ConnectApplication
 import com.connect.mobile.readiness.GatePurpose
 import com.connect.mobile.readiness.GateResult
 import com.connect.mobile.sos.SosState
+import com.connect.mobile.sos.trigger.ShakeMonitorPort
 import com.connect.mobile.sos.standby.HostLiveness
 import com.connect.mobile.sos.standby.HostStart
 import com.connect.mobile.sos.standby.SelfCheckRules
@@ -21,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -47,6 +50,8 @@ import kotlinx.coroutines.launch
 class VictimSosService : Service() {
     private var scope: CoroutineScope? = null
     private var stateUpdates: Job? = null
+    private var shakeMonitorJob: Job? = null
+    private var activeShakeMonitor: ShakeMonitorPort? = null
     private var instance = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -93,10 +98,26 @@ class VictimSosService : Service() {
                 state.collect { if (it != SosState.Off) notifications.updateForeground(it) }
             }
         }
+        // OSP-90 (#5): ivmeölçer yalnızca Standby durumunda kayıtlı kalır; Off/Countdown/SosActive'de serbest bırakılır.
+        if (shakeMonitorJob == null) {
+            val monitor = container.shakeMonitor
+            activeShakeMonitor = monitor
+            shakeMonitorJob = scope?.launch {
+                state
+                    .map { it == SosState.Standby }
+                    .distinctUntilChanged()
+                    .collect { inStandby ->
+                        if (inStandby) monitor.start() else monitor.stop()
+                    }
+            }
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
+        activeShakeMonitor?.stop()
+        activeShakeMonitor = null
+        shakeMonitorJob = null
         liveness.onDestroy(instance)
         scope?.cancel()
         scope = null

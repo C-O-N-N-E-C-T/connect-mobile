@@ -41,6 +41,12 @@ import com.connect.mobile.readiness.StandbyReadiness
 import com.connect.mobile.readiness.system.AndroidReadinessProbe
 import com.connect.mobile.sos.standby.StandbyModule
 import com.connect.mobile.sos.SosController
+import com.connect.mobile.sos.SosEvent
+import com.connect.mobile.sos.TriggerSource
+import com.connect.mobile.sos.trigger.EarthquakeNotificationFilter
+import com.connect.mobile.sos.trigger.ShakeDetector
+import com.connect.mobile.sos.trigger.ShakeMonitorPort
+import com.connect.mobile.sos.trigger.system.AndroidShakeMonitor
 import com.connect.mobile.sync.EmptyOutboxStore
 import com.connect.mobile.system.BootWallFloor
 import com.connect.mobile.sync.ReconnectSync
@@ -178,6 +184,19 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
     // OSP-84: ortak SOS durum makinesi. OSP-87 (#4): gerçek denetleyici (StandbySosController); nöbetçi servis onu barındırır.
     val sosController: SosController by lazy {
         StandbyModule.createController(appContext, monotonicClock, readinessProbe, standbyReadiness, log)
+    }
+
+    // OSP-90 (#5, FR-V-07, AC-22): beyaz listeli resmi deprem bildirimi süzgeci ve yalnızca Standby'da çalışan sarsıntı izleyicisi.
+    val earthquakeNotificationFilter: EarthquakeNotificationFilter by lazy {
+        EarthquakeNotificationFilter(allowDebugShellTrigger = BuildConfig.DEBUG)
+    }
+    val shakeMonitor: ShakeMonitorPort by lazy {
+        AndroidShakeMonitor(
+            context = appContext,
+            detector = ShakeDetector(),
+            onShakeTriggered = { sosController.send(SosEvent.Trigger(TriggerSource.SHAKE)) },
+            logger = log,
+        )
     }
 
     // OSP-86: hazırlık okuması; OSP-87 servisi de bunu kullanır.
