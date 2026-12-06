@@ -1,0 +1,872 @@
+package com.connect.mobile.sos.broadcast
+
+import com.connect.mobile.protocol.AgeGroup
+import com.connect.mobile.protocol.Allergy
+import com.connect.mobile.protocol.BloodType
+import com.connect.mobile.protocol.ChronicCondition
+import com.connect.mobile.protocol.DecodeResult
+import com.connect.mobile.protocol.Gender
+import com.connect.mobile.protocol.HealthInfo
+import com.connect.mobile.protocol.SosCodec
+import com.connect.mobile.protocol.SosPacket
+import com.connect.mobile.protocol.SosProtocol
+import com.connect.mobile.readiness.RadioState
+import com.connect.mobile.sos.AdvertisingError
+import com.connect.mobile.sos.SosEvent
+import com.connect.mobile.sos.SosState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * OSP-88 (#9): BLE yayıncısının aktör davranışı (sanal zaman; tasarım §7.1). Zamanlayıcılar sonsuza dek
+ * yeniden kurulduğu için `advanceUntilIdle` kullanılmaz; yalnızca `advanceTimeBy` + `runCurrent`.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class BleSosBroadcasterTest {
+    private val hb = BleSosBroadcaster.HEARTBEAT_MS
+    private val tenMin = IntervalPolicy.FIRST_PHASE_MS
+
+    private fun TestScope.advance(ms: Long) {
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    /** SOS başlar; [complete] ise ilk set başarıyla yayına girer. */
+    private fun TestScope.started(rig: BRig = BRig(this), complete: Boolean = true): BRig {
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        if (complete) {
+            rig.radio.completeStart()
+            runCurrent()
+        }
+        return rig
+    }
+
+    private fun TestScope.update(rig: BRig, a: SosState.SosActive) {
+        rig.controller.active = a
+        rig.broadcaster.update(a)
+        runCurrent()
+    }
+
+    private fun decode(bytes: ByteArray): SosPacket =
+        (SosCodec.decode(SosProtocol.COMPANY_ID, bytes) as DecodeResult.Ok).packet
+
+    private fun BRig.enableCalls() = radio.calls.filter { it.startsWith("enable") || it.startsWith("params") }
+
+    private val fullHealth = HealthInfo(
+        bloodType = BloodType.AB_NEG,
+        ageGroup = AgeGroup.AGE_18_64,
+        gender = Gender.MALE,
+        allergies = setOf(Allergy.ANTIBIOTICS, Allergy.NSAID),
+        chronicConditions = setOf(ChronicCondition.DIABETES_INSULIN),
+    )
+
+    // ---- başlangıç ---------------------------------------------------------------------------------
+
+    @Test fun startEnqueuesWithoutBlocking() = runTest {
+        val rig = BRig(this)
+        rig.broadcaster.start(rig.active)
+        rig.broadcaster.update(rig.active.copy(seq = 1))
+        rig.broadcaster.stop()
+        // Aktör henüz çalışmadı: hiçbir radyo çağrısı yok, çağıran beklemedi.
+        assertTrue(rig.radio.calls.isEmpty())
+        assertTrue(rig.controller.events.isEmpty())
+        runCurrent()
+        assertEquals(1, rig.radio.starts.size)
+    }
+
+    @Test fun startBeforeAttachIsBufferedAndRunsOnAttach() = runTest {
+        val rig = BRig(this, attach = false)
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertTrue(rig.radio.calls.isEmpty())
+        assertFalse(rig.bt.isObserving)
+        rig.attach()
+        rig.attach() // ikinci çağrı yok sayılır
+        runCurrent()
+        assertEquals(1, rig.radio.starts.size)
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+    }
+
+    @Test fun startRequestsLegacyNonConnectableSet() = runTest {
+        val rig = started(complete = false)
+        val call = rig.radio.starts.single()
+        assertEquals(AdvParams(AdvPhase.LOW_LATENCY, 1), call.params)
+        assertEquals(BleSosBroadcaster.TX_POWER_HIGH_DBM, call.params.txPowerLevel)
+        val expected = PacketBuilder.build(rig.active, PacketInputs.NO_PROFILE, 80, rig.wall).manufacturerData
+        assertArrayEquals(expected, call.data)
+        assertEquals(listOf("start sid=${rig.active.sessionId} seq=0 ph=LOW_LATENCY bat=80"), rig.log.events)
+    }
+
+    @Test fun startBroadcastsTheGivenSessionId() = runTest {
+        val rig = started(complete = false)
+        val p = decode(rig.radio.starts.single().data)
+        assertEquals(rig.active.sessionId, p.sessionId)
+        assertEquals(0, p.seqNum)
+        assertEquals(80, p.batteryPct)
+        assertEquals(HealthInfo.NONE, p.health)
+    }
+
+    @Test fun successSendsAdvertisingStartedOnce() = runTest {
+        val rig = started()
+        assertEquals(listOf<SosEvent>(SosEvent.AdvertisingStarted), rig.controller.events)
+        update(rig, rig.active.copy(seq = 1))
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+        assertTrue(rig.log.events.contains("on_air sid=${rig.active.sessionId} seq=0 ph=LOW_LATENCY tx=1"))
+        assertTrue(rig.logs.any { it.startsWith("AC01 broadcaster.start=") })
+        assertTrue(rig.logs.any { it.startsWith("AC01 onair=") })
+    }
+
+    // ---- yerinde güncelleme (K1) -------------------------------------------------------------------
+
+    @Test fun updateUsesSetAdvertisingDataOnSameSet() = runTest {
+        val rig = started()
+        val gen = rig.radio.lastGen
+        update(rig, rig.active.copy(seq = 1))
+        assertEquals(listOf("start:$gen:LOW_LATENCY:tx=1", "data:$gen"), rig.radio.calls)
+        assertEquals(1, decode(rig.radio.dataSets.single().second).seqNum)
+        rig.radio.completeData()
+        runCurrent()
+        assertTrue(rig.radio.stops.isEmpty())
+        assertEquals(1, rig.radio.starts.size)
+        assertEquals("update sid=${rig.active.sessionId} seq=1 ph=LOW_LATENCY bat=80 air=true hb=false late=null", rig.log.events.last())
+    }
+
+    @Test fun updatesDuringPendingOpAreCoalesced() = runTest {
+        val rig = started()
+        update(rig, rig.active.copy(seq = 1))
+        update(rig, rig.active.copy(seq = 2))
+        update(rig, rig.active.copy(seq = 3))
+        assertEquals(1, rig.radio.dataSets.size)
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals(2, rig.radio.dataSets.size)
+        assertEquals(3, decode(rig.radio.dataSets.last().second).seqNum)
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals(2, rig.radio.dataSets.size)
+    }
+
+    @Test fun updatesDuringStartAreAppliedAfterSuccess() = runTest {
+        val rig = started(complete = false)
+        update(rig, rig.active.copy(seq = 1))
+        assertTrue(rig.radio.dataSets.isEmpty())
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals(1, decode(rig.radio.dataSets.single().second).seqNum)
+    }
+
+    @Test fun rotationIsAppliedInPlaceAndKeepsPhase() = runTest {
+        val rig = BRig(this, wall = BRig.DEFAULT_ACTIVE.startedAtEpochMs + 12 * 60_000L)
+        started(rig)
+        val gen = rig.radio.lastGen
+        val rotated = SosState.SosActive(0x0102_0304L, 0, rig.active.startedAtEpochMs)
+        update(rig, rotated)
+        assertEquals(listOf("start:$gen:BALANCED:tx=1", "data:$gen"), rig.radio.calls)
+        assertEquals(0x0102_0304L, decode(rig.radio.dataSets.single().second).sessionId)
+        assertTrue(rig.log.events.contains("rotate sid=${0x0102_0304L} psid=${rig.active.sessionId} seq=0"))
+        rig.radio.completeData()
+        runCurrent()
+        assertTrue(rig.enableCalls().isEmpty())
+    }
+
+    // ---- aralık evresi (K2) ------------------------------------------------------------------------
+
+    @Test fun phaseSwitchesToBalancedAtTenMinutes() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(tenMin - 1)
+        assertTrue(rig.enableCalls().isEmpty())
+        advance(1)
+        assertEquals(listOf("enable:${rig.radio.lastGen}:false"), rig.enableCalls())
+        rig.radio.completeEnabled(false)
+        runCurrent()
+        rig.radio.completeParams()
+        runCurrent()
+        rig.radio.completeEnabled(true)
+        runCurrent()
+        assertTrue(rig.log.events.contains("phase from=LOW_LATENCY ph=BALANCED bat=80"))
+    }
+
+    @Test fun phaseChangeDisablesSetsParamsEnablesSameSet() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        val gen = rig.radio.lastGen
+        advance(tenMin)
+        rig.radio.completeEnabled(false)
+        runCurrent()
+        rig.radio.completeParams()
+        runCurrent()
+        rig.radio.completeEnabled(true)
+        runCurrent()
+        assertEquals(
+            listOf("start:$gen:LOW_LATENCY:tx=1", "enable:$gen:false", "params:$gen:BALANCED", "enable:$gen:true"),
+            rig.radio.calls,
+        )
+        assertTrue(rig.radio.stops.isEmpty())
+        assertTrue(rig.logs.any { it.contains("LOW_LATENCY -> BALANCED offair=") })
+    }
+
+    @Test fun phaseChangeThenNewDataOnOneUpdate() = runTest {
+        val rig = started()
+        rig.battery.value = 25
+        update(rig, rig.active.copy(seq = 1))
+        val gen = rig.radio.lastGen
+        rig.radio.completeEnabled(false)
+        runCurrent()
+        rig.radio.completeParams()
+        runCurrent()
+        rig.radio.completeEnabled(true)
+        runCurrent()
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals(
+            listOf("enable:$gen:false", "params:$gen:LOW_POWER", "enable:$gen:true", "data:$gen"),
+            rig.radio.calls.drop(1),
+        )
+        assertEquals("update sid=${rig.active.sessionId} seq=1 ph=LOW_POWER bat=25 air=true hb=false late=null", rig.log.events.last())
+    }
+
+    @Test fun lowBatteryInFirstTenMinutesSwitchesToLowPower() = runTest {
+        val rig = started()
+        rig.battery.value = 25
+        advance(hb) // kalp atışı → #4 seq + 1 → update(): pil yeniden okunur
+        rig.radio.completeEnabled(false)
+        runCurrent()
+        rig.radio.completeParams()
+        runCurrent()
+        assertTrue(rig.radio.calls.contains("params:${rig.radio.lastGen}:LOW_POWER"))
+        rig.radio.completeEnabled(true)
+        runCurrent()
+        assertTrue(rig.log.events.contains("phase from=LOW_LATENCY ph=LOW_POWER bat=25"))
+    }
+
+    @Test fun restoreTwelveMinutesAfterStartBeginsInBalanced() = runTest {
+        val rig = BRig(this, wall = BRig.DEFAULT_ACTIVE.startedAtEpochMs + 12 * 60_000L)
+        started(rig)
+        rig.controller.echoHeartbeat = false
+        assertEquals(AdvPhase.BALANCED, rig.radio.starts.single().params.phase)
+        assertEquals(12, decode(rig.radio.starts.single().data).sosDurationMin)
+        advance(2 * tenMin)
+        assertTrue(rig.enableCalls().isEmpty())
+    }
+
+    @Test fun wallClockJumpDuringSosDoesNotMovePhase() = runTest {
+        val rig = started()
+        rig.wall += 3_600_000L
+        advance(hb)
+        rig.radio.completeData()
+        runCurrent()
+        assertTrue(rig.enableCalls().isEmpty())
+        rig.wall -= 7_200_000L
+        advance(tenMin - hb - 1)
+        assertTrue(rig.enableCalls().isEmpty())
+        advance(1)
+        assertEquals(listOf("enable:${rig.radio.lastGen}:false"), rig.enableCalls())
+    }
+
+    // ---- kalp atışı --------------------------------------------------------------------------------
+
+    @Test fun heartbeatFiresFiveMinutesAfterLastSeqChange() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(hb - 1)
+        assertEquals(0, rig.controller.count(SosEvent.Heartbeat))
+        advance(1)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+        // Olay yok sayılsa da tempo sürer.
+        advance(hb)
+        assertEquals(2, rig.controller.count(SosEvent.Heartbeat))
+    }
+
+    @Test fun heartbeatResetsOnProfileUpdate() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(200_000L)
+        update(rig, rig.active.copy(seq = 1)) // ProfileChanged → #4 seq + 1
+        rig.radio.completeData()
+        runCurrent()
+        advance(hb - 1)
+        assertEquals(0, rig.controller.count(SosEvent.Heartbeat))
+        advance(1)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+    }
+
+    @Test fun heartbeatUpdateIsAppliedInPlaceAndLogged() = runTest {
+        val rig = started()
+        advance(hb)
+        assertEquals(1, rig.radio.dataSets.size)
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals("update sid=${rig.active.sessionId} seq=1 ph=LOW_LATENCY bat=80 air=true hb=true late=0", rig.log.events.last())
+    }
+
+    @Test fun heartbeatContinuesWhileBluetoothOff() = runTest {
+        val rig = started()
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        advance(hb)
+        advance(hb)
+        assertEquals(2, rig.controller.count(SosEvent.Heartbeat))
+        val updates = rig.log.named("update")
+        assertEquals(
+            listOf(
+                "update sid=${rig.active.sessionId} seq=1 ph=LOW_LATENCY bat=80 air=false hb=true late=0",
+                "update sid=${rig.active.sessionId} seq=2 ph=BALANCED bat=80 air=false hb=true late=0",
+            ),
+            updates,
+        )
+        assertEquals(1, rig.radio.starts.size)
+    }
+
+    @Test fun heartbeatCancelledOnStop() = runTest {
+        val rig = started()
+        rig.broadcaster.stop()
+        runCurrent()
+        advance(3 * hb)
+        assertEquals(0, rig.controller.count(SosEvent.Heartbeat))
+    }
+
+    @Test fun heartbeatLatenessIsLogged() = runTest {
+        val rig = started()
+        advance(285_000L)
+        // CPU uyudu: saat 20 sn ilerledi, zamanlayıcı ilerlemedi; döngü ilk uyanışta (290 sn) fark eder.
+        rig.clock.jump = 20_000L
+        advance(5_000L)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+        rig.radio.completeData()
+        runCurrent()
+        assertEquals("update sid=${rig.active.sessionId} seq=1 ph=LOW_LATENCY bat=80 air=true hb=true late=10000", rig.log.events.last())
+    }
+
+    // ---- K3 girdileri ------------------------------------------------------------------------------
+
+    @Test fun inputsTimeoutFailsClosedAndShortensHeartbeat() = runTest {
+        val rig = BRig(this)
+        rig.controller.echoHeartbeat = false
+        rig.inputs.inputs = PacketInputs(3, fullHealth)
+        rig.inputs.delayMs = 5_000L
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertTrue(rig.radio.starts.isEmpty())
+        advance(BleSosBroadcaster.INPUTS_TIMEOUT_MS)
+        val p = decode(rig.radio.starts.single().data)
+        assertEquals(HealthInfo.NONE, p.health)
+        assertEquals(1, p.headcount)
+        rig.radio.completeStart()
+        runCurrent()
+        advance(BleSosBroadcaster.DEGRADED_HEARTBEAT_MS - 1)
+        assertEquals(0, rig.controller.count(SosEvent.Heartbeat))
+        advance(1)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+    }
+
+    @Test fun inputsFailureFailsClosed() = runTest {
+        val rig = BRig(this)
+        rig.inputs.inputs = PacketInputs(4, fullHealth)
+        started(rig)
+        val first = decode(rig.radio.starts.single().data)
+        assertEquals(fullHealth, first.health)
+        assertEquals(4, first.headcount)
+        rig.inputs.fail = true
+        update(rig, rig.active.copy(seq = 1))
+        val second = decode(rig.radio.dataSets.single().second)
+        assertEquals(HealthInfo.NONE, second.health)
+        assertEquals(4, second.headcount)
+    }
+
+    @Test fun inputsReadOncePerNewSessionSeq() = runTest {
+        val rig = started()
+        assertEquals(1, rig.inputs.reads)
+        update(rig, rig.active.copy(seq = 1))
+        update(rig, rig.active.copy(seq = 1)) // aynı (sid, seq): yok sayılır
+        assertEquals(2, rig.inputs.reads)
+    }
+
+    @Test fun unknownBatteryUsesLastGoodValueElseZero() = runTest {
+        val rig = BRig(this, batteryPct = null)
+        started(rig)
+        assertEquals(0, decode(rig.radio.starts.single().data).batteryPct)
+        rig.battery.value = 64
+        update(rig, rig.active.copy(seq = 1))
+        rig.radio.completeData()
+        runCurrent()
+        rig.battery.value = null
+        update(rig, rig.active.copy(seq = 2))
+        assertEquals(64, decode(rig.radio.dataSets.last().second).batteryPct)
+    }
+
+    // ---- Bluetooth kapalı / açık (K5) --------------------------------------------------------------
+
+    @Test fun btOffSendsBluetoothOffAndLogsInterrupted() = runTest {
+        val rig = started()
+        val gen = rig.radio.lastGen
+        rig.bt.emit(RadioState.TURNING_OFF)
+        runCurrent()
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        assertEquals(listOf(gen), rig.radio.stops)
+        assertEquals(listOf(AdvertisingError.BLUETOOTH_OFF), rig.controller.failures())
+        assertEquals(listOf("interrupted sid=${rig.active.sessionId} seq=0"), rig.log.named("interrupted"))
+    }
+
+    @Test fun btOnCreatesNewSetWithSameSessionAndSeq() = runTest {
+        val rig = started()
+        val first = rig.radio.starts.single()
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        rig.bt.emit(RadioState.TURNING_ON)
+        runCurrent()
+        assertEquals(1, rig.radio.starts.size)
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        val second = rig.radio.starts.last()
+        assertNotEquals(first.gen, second.gen)
+        assertEquals(rig.active.sessionId, decode(second.data).sessionId)
+        assertEquals(0, decode(second.data).seqNum)
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals(2, rig.controller.count(SosEvent.AdvertisingStarted))
+        assertEquals("resumed sid=${rig.active.sessionId} seq=0 ph=LOW_LATENCY", rig.log.events.last())
+        // Yinelenen ON yayını hiçbir şey yapmaz.
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        assertEquals(2, rig.radio.starts.size)
+    }
+
+    @Test fun resumeAfterBtOnReusesCachedBytes() = runTest {
+        val rig = started()
+        val original = rig.radio.starts.single().data
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        // Pil ve süre değişti; aynı (sid, seq) yine de AYNI baytlarla yayınlanmalı (E3).
+        rig.battery.value = 41
+        rig.wall += 3 * 60_000L
+        advance(3 * 60_000L)
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        assertArrayEquals(original, rig.radio.starts.last().data)
+    }
+
+    @Test fun resumeUsesPhaseFromElapsedTimeSinceSosStart() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        advance(tenMin + 60_000L)
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        assertEquals(AdvPhase.BALANCED, rig.radio.starts.last().params.phase)
+    }
+
+    @Test fun startWhileRadioOffWaitsForOn() = runTest {
+        val rig = started(BRig(this, radioState = RadioState.OFF), complete = false)
+        assertTrue(rig.radio.starts.isEmpty())
+        assertEquals(listOf(AdvertisingError.BLUETOOTH_OFF), rig.controller.failures())
+        assertEquals(1, rig.log.named("interrupted").size)
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        assertEquals(1, rig.radio.starts.size)
+        rig.radio.completeStart()
+        runCurrent()
+        assertTrue(rig.log.events.last().startsWith("on_air "))
+    }
+
+    @Test fun missedOnEventIsCaughtByHeartbeat() = runTest {
+        val rig = started()
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        rig.bt.state = RadioState.ON // alıcı teslim etmedi (ör. CONNECT izni yok)
+        advance(hb)
+        assertEquals(2, rig.radio.starts.size)
+    }
+
+    // ---- hatalar ve merdiven -----------------------------------------------------------------------
+
+    @Test fun transientRetriesAt5s15s60sThenOnHeartbeat() = runTest {
+        val rig = started(complete = false)
+        val t0 = testScheduler.currentTime
+        val startTimes = mutableListOf<Long>()
+        fun failLast() {
+            startTimes += testScheduler.currentTime - t0
+            rig.radio.completeStart(status = BleStatus.TOO_MANY_ADVERTISERS)
+            runCurrent()
+        }
+        failLast()
+        advance(5_000L)
+        failLast()
+        advance(15_000L)
+        failLast()
+        advance(60_000L)
+        failLast()
+        assertEquals(4, rig.radio.starts.size)
+        advance(hb - 80_000L - 1)
+        assertEquals(4, rig.radio.starts.size)
+        advance(1)
+        assertEquals(5, rig.radio.starts.size)
+        failLast()
+        advance(hb)
+        assertEquals(6, rig.radio.starts.size)
+        assertEquals(listOf(0L, 5_000L, 20_000L, 80_000L, hb), startTimes)
+        // Her yeniden deneme yeni kuşak; merdiven denemeleri aynı (sid, seq)'in önbellekteki baytlarıyla,
+        // kalp atışı denemeleri #4'ün verdiği yeni seq ile.
+        assertEquals(6, rig.radio.starts.map { it.gen }.toSet().size)
+        rig.radio.starts.take(4).forEach { assertArrayEquals(rig.radio.starts.first().data, it.data) }
+        assertEquals(listOf(0, 0, 0, 0, 1, 2), rig.radio.starts.map { decode(it.data).seqNum })
+    }
+
+    @Test fun failureEventSentOnEveryAttempt() = runTest {
+        val rig = started(complete = false)
+        rig.radio.completeStart(status = BleStatus.INTERNAL_ERROR)
+        runCurrent()
+        advance(5_000L)
+        rig.radio.completeStart(status = BleStatus.ALREADY_STARTED)
+        runCurrent()
+        advance(15_000L)
+        rig.radio.completeStart(status = BleStatus.INTERNAL_ERROR)
+        runCurrent()
+        assertEquals(List(3) { AdvertisingError.INTERNAL_ERROR }, rig.controller.failures())
+        // ALREADY_STARTED sonrası eski geri çağrı nesnesi bırakılır (yeni deneme yeni kuşak).
+        assertEquals(rig.radio.starts.map { it.gen }, rig.radio.stops)
+        // Aynı hata koşusu günlüğe bir kez yazılır (tekilleştirme günlük uygulamasında).
+        assertEquals(3, rig.log.named("error").size)
+    }
+
+    @Test fun permissionRetriesOnlyOnHeartbeat() = runTest {
+        val rig = BRig(this)
+        repeat(3) { rig.radio.startFailures.addLast(BleFailure.PermissionDenied) }
+        started(rig, complete = false)
+        assertEquals(listOf(AdvertisingError.PERMISSION_MISSING), rig.controller.failures())
+        advance(hb - 1)
+        assertEquals(1, rig.radio.starts.size)
+        advance(1)
+        assertEquals(2, rig.radio.starts.size)
+        // Yeniden bildirim + başarısız deneme.
+        assertEquals(List(3) { AdvertisingError.PERMISSION_MISSING }, rig.controller.failures())
+    }
+
+    @Test fun permanentErrorNeverRetries() = runTest {
+        val rig = started(complete = false)
+        rig.radio.completeStart(status = BleStatus.FEATURE_UNSUPPORTED)
+        runCurrent()
+        assertEquals(listOf(AdvertisingError.NOT_SUPPORTED), rig.controller.failures())
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        advance(3 * hb)
+        assertEquals(1, rig.radio.starts.size)
+        // Kalıcı hata kalp atışında yeniden bildirilir ama denenmez.
+        assertTrue(rig.controller.failures().all { it == AdvertisingError.NOT_SUPPORTED })
+        assertTrue(rig.controller.failures().size > 1)
+    }
+
+    @Test fun noAdapterIsPermanentNotSupported() = runTest {
+        val rig = BRig(this, radioState = RadioState.NO_ADAPTER)
+        rig.radio.startFailures.addLast(BleFailure.NoAdapter)
+        started(rig, complete = false)
+        assertEquals(listOf(AdvertisingError.NOT_SUPPORTED), rig.controller.failures())
+        advance(3 * hb)
+        assertEquals(1, rig.radio.starts.size)
+    }
+
+    @Test fun nullAdvertiserWhileRadioOnFollowsTransientLadder() = runTest {
+        val rig = BRig(this)
+        repeat(2) { rig.radio.startFailures.addLast(BleFailure.NoAdvertiser) }
+        started(rig, complete = false)
+        assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+        advance(5_000L)
+        advance(15_000L)
+        assertEquals(3, rig.radio.starts.size)
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+    }
+
+    @Test fun failedUpdateRecreatesSetWithCachedBytes() = runTest {
+        val rig = started()
+        val gen = rig.radio.lastGen
+        update(rig, rig.active.copy(seq = 1))
+        rig.radio.completeData(status = BleStatus.INTERNAL_ERROR)
+        runCurrent()
+        assertEquals(listOf(gen), rig.radio.stops)
+        assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+        assertTrue(rig.log.events.contains("error sid=${rig.active.sessionId} seq=1 err=INTERNAL_ERROR op=data"))
+        advance(5_000L)
+        val retry = rig.radio.starts.last()
+        assertNotEquals(gen, retry.gen)
+        assertArrayEquals(rig.radio.dataSets.single().second, retry.data)
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals("resumed sid=${rig.active.sessionId} seq=1 ph=LOW_LATENCY", rig.log.events.last())
+    }
+
+    @Test fun watchdogTurnsMissingCallbackIntoInternalError() = runTest {
+        val rig = started(complete = false)
+        val gen = rig.radio.lastGen
+        advance(BleSosBroadcaster.OP_TIMEOUT_MS - 1)
+        assertTrue(rig.controller.failures().isEmpty())
+        advance(1)
+        assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+        assertEquals(listOf(gen), rig.radio.stops)
+        assertTrue(rig.log.events.contains("error sid=${rig.active.sessionId} seq=0 err=INTERNAL_ERROR op=watchdog"))
+        advance(5_000L)
+        assertEquals(2, rig.radio.starts.size)
+        // Eski kuşağın geç gelen başarısı yetim set bırakmaz.
+        rig.radio.completeStart(gen = gen)
+        runCurrent()
+        assertEquals(listOf(gen, gen), rig.radio.stops)
+        assertEquals(0, rig.controller.count(SosEvent.AdvertisingStarted))
+    }
+
+    @Test fun duplicateStartCallbackOfLiveSetIsIgnored() = runTest {
+        val rig = started()
+        rig.radio.completeStart()
+        runCurrent()
+        assertTrue(rig.radio.stops.isEmpty())
+        assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+    }
+
+    @Test fun unrequestedStopWhileRadioOnIsInternalError() = runTest {
+        val rig = started()
+        rig.radio.completeStopped()
+        runCurrent()
+        assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
+        advance(5_000L)
+        assertEquals(2, rig.radio.starts.size)
+    }
+
+    // ---- durdurma ----------------------------------------------------------------------------------
+
+    @Test fun stopStopsTheSetAndLogsStoppedOnCallback() = runTest {
+        val rig = started()
+        val gen = rig.radio.lastGen
+        rig.broadcaster.stop()
+        runCurrent()
+        assertEquals(listOf(gen), rig.radio.stops)
+        assertTrue(rig.logs.any { it.startsWith("AC01 broadcaster.stop=") })
+        assertEquals("stop sid=${rig.active.sessionId} seq=0", rig.log.events.last())
+        rig.radio.completeStopped(gen)
+        runCurrent()
+        assertEquals("stopped sid=${rig.active.sessionId}", rig.log.events.last())
+        assertTrue(rig.logs.any { it.startsWith("AC01 stopped=") })
+    }
+
+    @Test fun stopWithoutSetLogsStoppedAtOnce() = runTest {
+        val rig = started(BRig(this, radioState = RadioState.OFF), complete = false)
+        rig.broadcaster.stop()
+        runCurrent()
+        assertEquals(listOf("stop sid=${rig.active.sessionId} seq=0", "stopped sid=${rig.active.sessionId}"), rig.log.events.takeLast(2))
+    }
+
+    @Test fun stopCancelsPendingRetryAndTimers() = runTest {
+        val rig = started(complete = false)
+        rig.radio.completeStart(status = BleStatus.TOO_MANY_ADVERTISERS)
+        runCurrent()
+        rig.broadcaster.stop()
+        runCurrent()
+        advance(3 * hb)
+        assertEquals(1, rig.radio.starts.size)
+        assertEquals(0, rig.controller.count(SosEvent.Heartbeat))
+        assertEquals(1, rig.bt.closed)
+    }
+
+    @Test fun staleCallbackAfterStopIsIgnored() = runTest {
+        val rig = started()
+        val gen = rig.radio.lastGen
+        update(rig, rig.active.copy(seq = 1))
+        rig.broadcaster.stop()
+        runCurrent()
+        val eventsBefore = rig.controller.events.toList()
+        rig.radio.completeData(gen, BleStatus.INTERNAL_ERROR)
+        rig.radio.completeEnabled(true, gen)
+        runCurrent()
+        assertEquals(eventsBefore, rig.controller.events)
+        assertEquals(listOf(gen), rig.radio.stops)
+    }
+
+    @Test fun lateStartSuccessAfterStopIsStoppedAtOnce() = runTest {
+        val rig = started(complete = false)
+        val gen = rig.radio.lastGen
+        rig.broadcaster.stop()
+        runCurrent()
+        assertEquals(listOf(gen), rig.radio.stops)
+        rig.radio.completeStart(gen = gen)
+        runCurrent()
+        assertEquals(listOf(gen, gen), rig.radio.stops)
+        assertEquals(0, rig.controller.count(SosEvent.AdvertisingStarted))
+    }
+
+    @Test fun newSosAfterStopResetsEverything() = runTest {
+        val rig = started()
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        rig.broadcaster.stop()
+        runCurrent()
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        advance(tenMin)
+        val next = SosState.SosActive(0x0BAD_CAFEL, 0, rig.active.startedAtEpochMs + tenMin)
+        rig.wall = next.startedAtEpochMs
+        rig.controller.active = next
+        rig.broadcaster.start(next)
+        runCurrent()
+        val call = rig.radio.starts.last()
+        assertEquals(AdvPhase.LOW_LATENCY, call.params.phase)
+        assertEquals(0x0BAD_CAFEL, decode(call.data).sessionId)
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals("on_air sid=${0x0BAD_CAFEL} seq=0 ph=LOW_LATENCY tx=1", rig.log.events.last())
+        assertEquals(2, rig.bt.opened)
+        assertEquals(2, rig.logs.count { it.startsWith("AC01 broadcaster.start=") })
+    }
+
+    @Test fun newSosWithoutStopResetsSession() = runTest {
+        val rig = started()
+        val gen = rig.radio.lastGen
+        val next = SosState.SosActive(0x0BAD_CAFEL, 0, rig.active.startedAtEpochMs + 1)
+        rig.broadcaster.start(next)
+        runCurrent()
+        assertEquals(listOf(gen), rig.radio.stops)
+        assertEquals(0x0BAD_CAFEL, decode(rig.radio.starts.last().data).sessionId)
+        assertEquals(1, rig.bt.closed)
+        assertEquals(2, rig.bt.opened)
+    }
+
+    @Test fun receiverOpenOnlyWhileActive() = runTest {
+        val rig = BRig(this)
+        assertFalse(rig.bt.isObserving)
+        started(rig)
+        assertTrue(rig.bt.isObserving)
+        val listener = rig.bt.listener!!
+        rig.broadcaster.stop()
+        runCurrent()
+        assertFalse(rig.bt.isObserving)
+        assertEquals(1, rig.bt.closed)
+        // Kapatıldıktan sonra gelen yayın (eski oturum) yok sayılır.
+        listener(RadioState.OFF)
+        runCurrent()
+        assertTrue(rig.controller.failures().isEmpty())
+    }
+
+    @Test fun errorReassertedOnHeartbeatWhileOffAir() = runTest {
+        val rig = started()
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        assertEquals(listOf(AdvertisingError.BLUETOOTH_OFF), rig.controller.failures())
+        // #4 arada hatayı sildi (D8 hostStarted): sonraki kalp atışı yeniden bildirir.
+        advance(hb)
+        assertEquals(List(2) { AdvertisingError.BLUETOOTH_OFF }, rig.controller.failures())
+        assertEquals(1, rig.radio.starts.size)
+    }
+
+    // ---- Q2 (c): "yayında olduğundan emin ol" -------------------------------------------------------
+
+    @Test fun ensureOnAirWithSameSessionLeavesLiveSetAlone() = runTest {
+        val rig = started()
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertEquals(1, rig.radio.calls.size)
+        assertEquals(1, rig.log.named("start").size)
+        assertEquals(1, rig.logs.count { it.startsWith("AC01 broadcaster.start=") })
+        assertEquals(1, rig.inputs.reads)
+    }
+
+    @Test fun ensureOnAirRetriesAtOnceWithCachedBytesAndSameSeq() = runTest {
+        val rig = BRig(this)
+        rig.radio.startFailures.addLast(BleFailure.PermissionDenied)
+        started(rig, complete = false)
+        assertEquals(listOf(AdvertisingError.PERMISSION_MISSING), rig.controller.failures())
+        advance(60_000L)
+        rig.broadcaster.start(rig.active) // hostStarted → BroadcastStart(aynı sid, seq)
+        runCurrent()
+        assertEquals(2, rig.radio.starts.size)
+        assertArrayEquals(rig.radio.starts.first().data, rig.radio.starts.last().data)
+        rig.radio.completeStart()
+        runCurrent()
+        assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+        // Oturumun ilk başarısı her zaman on_air'dir (resumed yalnızca daha önce yayındaysa).
+        assertEquals("on_air sid=${rig.active.sessionId} seq=0 ph=LOW_LATENCY tx=1", rig.log.events.last())
+        assertEquals(1, rig.inputs.reads)
+    }
+
+    @Test fun ensureOnAirDoesNotRearmHeartbeat() = runTest {
+        val rig = BRig(this)
+        rig.controller.echoHeartbeat = false
+        rig.radio.startFailures.addLast(BleFailure.PermissionDenied)
+        started(rig, complete = false)
+        advance(hb - 10_000L)
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        advance(10_000L)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+    }
+
+    @Test fun ensureOnAirFailureFollowsLadder() = runTest {
+        val rig = BRig(this)
+        rig.controller.echoHeartbeat = false
+        started(rig, complete = false)
+        rig.radio.completeStart(status = BleStatus.INTERNAL_ERROR)
+        runCurrent()
+        listOf(5_000L, 15_000L, 60_000L).forEach {
+            advance(it)
+            rig.radio.completeStart(status = BleStatus.INTERNAL_ERROR)
+            runCurrent()
+        }
+        assertEquals(4, rig.radio.starts.size)
+        advance(60_000L) // merdiven bitti: yalnızca kalp atışı
+        assertEquals(4, rig.radio.starts.size)
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertEquals(5, rig.radio.starts.size)
+        rig.radio.completeStart(status = BleStatus.INTERNAL_ERROR)
+        runCurrent()
+        advance(5_000L)
+        assertEquals(6, rig.radio.starts.size)
+    }
+
+    @Test fun ensureOnAirWhileBluetoothOffReassertsError() = runTest {
+        val rig = started()
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertEquals(List(2) { AdvertisingError.BLUETOOTH_OFF }, rig.controller.failures())
+        assertEquals(1, rig.radio.starts.size)
+    }
+
+    @Test fun ensureOnAirWithPermanentErrorOnlyReasserts() = runTest {
+        val rig = started(complete = false)
+        rig.radio.completeStart(status = BleStatus.DATA_TOO_LARGE)
+        runCurrent()
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertEquals(List(2) { AdvertisingError.DATA_TOO_LARGE }, rig.controller.failures())
+        assertEquals(1, rig.radio.starts.size)
+    }
+
+    @Test fun debugLogNeverContainsPayloadHex() = runTest {
+        val rig = BRig(this)
+        rig.inputs.inputs = PacketInputs(7, fullHealth)
+        started(rig)
+        advance(hb)
+        rig.radio.completeData()
+        runCurrent()
+        val hex = rig.radio.starts.single().data.joinToString("") { "%02x".format(it) }
+        assertTrue(rig.logs.none { it.contains(hex, ignoreCase = true) })
+        assertTrue(rig.logs.none { it.contains("headcount") || it.contains("consent") })
+    }
+}

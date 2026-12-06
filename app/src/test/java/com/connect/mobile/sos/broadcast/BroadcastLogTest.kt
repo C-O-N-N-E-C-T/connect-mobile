@@ -1,9 +1,19 @@
 package com.connect.mobile.sos.broadcast
 
-import com.connect.mobile.auth.grant.FakeMonotonicClock
+import com.connect.mobile.auth.grant.MonotonicClock
+import com.connect.mobile.protocol.AgeGroup
+import com.connect.mobile.protocol.Allergy
+import com.connect.mobile.protocol.BloodType
+import com.connect.mobile.protocol.ChronicCondition
+import com.connect.mobile.protocol.Gender
 import com.connect.mobile.protocol.HealthInfo
 import com.connect.mobile.protocol.SosPacket
+import com.connect.mobile.readiness.RadioState
 import com.connect.mobile.sos.AdvertisingError
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
@@ -12,13 +22,18 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** OSP-88 (K4, FR-V-13): yayın günlüğü kayıtları, hata tekilleştirme ve sağlık verisi yasağı. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class BroadcastLogTest {
     private val lines = mutableListOf<String>()
-    private val clock = FakeMonotonicClock(elapsed = 81_234_567L)
+    private val clock = object : MonotonicClock {
+        override fun elapsedRealtimeMillis(): Long = 81_234_567L
+        override fun bootCount(): Int = 1
+    }
     private var wall = 1_796_562_312_345L // 2026-12-06T13:05:12.345Z
     private val log = JsonlBroadcastLog({ lines += it }, { wall }, clock)
 
@@ -110,6 +125,70 @@ class BroadcastLogTest {
         assertEquals("TOO_MANY_ADVERTISERS", r[3].str("err"))
         assertEquals(8L, r[4].getValue("sid").jsonPrimitive.long)
     }
+
+    /**
+     * Bütün bir oturum, her rızası ve değeri dolu bir profille: hiçbir satırda sağlık/rıza/kişi sayısı
+     * anahtarı ya da yük baytlarının (15..17 ve tüm üretici verisi) onaltılık hâli yok.
+     */
+    @Test fun logNeverContainsHealthData() = runTest {
+        val rig = BRig(this, broadcastLog = JsonlBroadcastLog({ lines += it }, { wall }, clock))
+        rig.inputs.inputs = PacketInputs(
+            9,
+            HealthInfo(
+                bloodType = BloodType.B_NEG,
+                ageGroup = AgeGroup.AGE_65_PLUS,
+                gender = Gender.OTHER,
+                allergies = Allergy.entries.toSet(),
+                chronicConditions = ChronicCondition.entries.toSet(),
+            ),
+        )
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        rig.radio.completeStart()
+        runCurrent()
+        advanceTimeBy(BleSosBroadcaster.HEARTBEAT_MS)
+        runCurrent()
+        rig.radio.completeData()
+        runCurrent()
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        rig.radio.completeStart(status = BleStatus.TOO_MANY_ADVERTISERS)
+        runCurrent()
+        advanceTimeBy(5_000L)
+        runCurrent()
+        rig.radio.completeStart()
+        runCurrent()
+        advanceTimeBy(IntervalPolicy.FIRST_PHASE_MS)
+        runCurrent()
+        rig.broadcaster.stop()
+        runCurrent()
+        rig.radio.completeStopped()
+        runCurrent()
+
+        val packets = rig.radio.starts.map { it.data } + rig.radio.dataSets.map { it.second }
+        assertTrue(packets.isNotEmpty())
+        assertTrue(packets.all { it[17].toInt() != 0 && it[18].toInt() != 0 && it[19].toInt() != 0 })
+        val records = parsed()
+        assertTrue(records.size >= 8)
+        records.forEach { r ->
+            assertTrue("unknown keys in $r", ALLOWED_KEYS.containsAll(r.keys))
+            assertFalse(r.keys.any { it.contains("consent") || it.contains("health") || it.contains("headcount") })
+        }
+        lines.forEach { line ->
+            packets.forEach { bytes ->
+                assertFalse(line.contains(hex(bytes), ignoreCase = true))
+                assertFalse(line.contains(hex(bytes.copyOfRange(17, 20)), ignoreCase = true))
+            }
+        }
+        // Kişi sayısı 9 hiçbir değer olarak görünmez.
+        records.forEach { r -> r.values.forEach { v -> assertNotEquals("9", v.jsonPrimitive.content) } }
+        assertEquals(listOf("start", "on_air"), records.take(2).map { it.str("ev") })
+        assertEquals("stopped", records.last().str("ev"))
+    }
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
     @Test fun apiHasNoByteOrHealthParameters() {
         val forbidden = setOf(

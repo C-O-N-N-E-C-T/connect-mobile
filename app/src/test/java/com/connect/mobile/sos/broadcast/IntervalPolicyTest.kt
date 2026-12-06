@@ -52,5 +52,7 @@ class IntervalPolicyTest {
         // 0,625 ms birim: 160 → 100 ms, 400 → 250 ms, 1600 → 1000 ms.
         AdvPhase.entries.forEach { assertEquals(it.interval * 625 / 1000, it.intervalMs) }
         assertEquals(1, AdvertisingSetParameters.TX_POWER_HIGH)
+        // Q1: her evrede TX_POWER_HIGH.
+        assertEquals(AdvertisingSetParameters.TX_POWER_HIGH, BleSosBroadcaster.TX_POWER_HIGH_DBM)
     }
 }

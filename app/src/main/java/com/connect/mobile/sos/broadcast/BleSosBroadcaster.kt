@@ -1,0 +1,706 @@
+package com.connect.mobile.sos.broadcast
+
+import com.connect.mobile.auth.grant.MonotonicClock
+import com.connect.mobile.protocol.HealthInfo
+import com.connect.mobile.readiness.RadioState
+import com.connect.mobile.sos.AdvertisingError
+import com.connect.mobile.sos.SosEvent
+import com.connect.mobile.sos.SosState
+import com.connect.mobile.sos.standby.SosBroadcaster
+import com.connect.mobile.util.AppLogger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.EnumMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * OSP-88 (#9, D12): gerçek [SosBroadcaster]. Tek bir legacy, bağlanılamaz, taranamaz `AdvertisingSet`
+ * sürer; 0xFFFF + "CN" + 18 baytlık #1 paketini yayınlar (tasarım §1.1).
+ *
+ * İş parçacığı modeli (tasarım §3.3–3.4): [start]/[update]/[stop] yalnızca sınırsız kanala `trySend` yapar
+ * ve hemen döner; denetleyiciyi asla senkron çağırmaz. Tek aktör eşyordamı ([attach] ile başlar) komutları
+ * sırayla işler; Android geri çağrıları, BT alıcısı ve zamanlayıcılar da komuta çevrilir. Durumu yalnızca
+ * aktör değiştirir, kilit yoktur. Sonuçlar [attach]'a verilen havuza (= `controller::send`) olay olarak gider.
+ *
+ * Kurallar:
+ * - K1: her yeni (sid, seq) aynı sette `setAdvertisingData` ile; evre değişimi aynı sette
+ *   kapat → parametre → aç. Set yalnızca hata kurtarmada yeniden kurulur.
+ * - K2: evre [IntervalPolicy] ile; çapa = başlangıçta duvar saati farkı, sonra yalnızca elapsedRealtime.
+ * - E3: baytlar her (sid, seq) için BİR kez kurulur; her yeniden gönderim önbellekteki baytları kullanır.
+ * - E4: kalp atışı son seq değişiminden 5 dk sonra; BT kapalıyken de sürer ve K5 yeniden deneme noktasıdır.
+ * - K5: BT alıcısı yalnızca SosActive'de açık; hatalar [RetryPolicy] ile eşlenir ve merdivenle denenir.
+ * - Her set bir kuşak (generation) numarası alır; eski kuşağın geri çağrısı ve zamanlayıcısı atılır.
+ * - Q2 (c): aynı SOS ve aynı (sid, seq) ile gelen [start] "yayında olduğundan emin ol" demektir
+ *   (sid/seq/çapa/kalp atışı değişmez).
+ */
+class BleSosBroadcaster(
+    private val scope: CoroutineScope,
+    private val radio: BleAdvertiserPort,
+    private val btState: BluetoothStateSource,
+    private val battery: BatteryReader,
+    private val inputs: PacketInputsSource,
+    private val broadcastLog: BroadcastLog,
+    private val clock: MonotonicClock,
+    private val wallClock: () -> Long,
+    private val log: AppLogger,
+    private val txPowerLevel: Int = TX_POWER_HIGH_DBM,
+) : SosBroadcaster {
+
+    private sealed interface Cmd {
+        data class Start(val active: SosState.SosActive) : Cmd
+        data class Update(val active: SosState.SosActive) : Cmd
+        data object Stop : Cmd
+        data class Radio(val epoch: Int, val state: RadioState) : Cmd
+        data class Started(val gen: Int, val status: BleStatus, val txDbm: Int) : Cmd
+        data class DataSet(val gen: Int, val status: BleStatus) : Cmd
+        data class ParamsUpdated(val gen: Int, val status: BleStatus) : Cmd
+        data class Enabled(val gen: Int, val enabled: Boolean, val status: BleStatus) : Cmd
+        data class Stopped(val gen: Int) : Cmd
+        data class TimerFired(val kind: TimerKind, val token: Int) : Cmd
+    }
+
+    private enum class TimerKind { HEARTBEAT, PHASE, RETRY, WATCHDOG }
+
+    /** Yayındaki içeriğin anahtarı. */
+    private data class Key(val sid: Long, val seq: Int)
+
+    private enum class OpKind { DATA, DISABLE, PARAMS, ENABLE }
+
+    /** Set yaşam döngüsü; bir sette aynı anda en çok bir Android işlemi sürer (tasarım §3.6). */
+    private sealed interface SetState {
+        data object None : SetState
+        data class Starting(val gen: Int, val key: Key, val phase: AdvPhase) : SetState
+        data class Live(val gen: Int) : SetState
+        data class Op(val gen: Int, val kind: OpKind, val key: Key?, val phase: AdvPhase?) : SetState
+    }
+
+    /** Kalp atışı nedeniyle gelen güncellemenin log bilgisi. */
+    private data class UpdateNote(val heartbeat: Boolean, val lateMs: Long?, val bat: Int?)
+
+    /** Aktöre özel oturum (yalnızca aktör yazar). */
+    private class Session(val epoch: Int, val startedAtEpochMs: Long, val anchorElapsedMs: Long, var current: SosState.SosActive) {
+        var bytes: ByteArray? = null
+        var bytesKey: Key? = null
+        var phase: AdvPhase = AdvPhase.LOW_LATENCY
+        var latchedLow = false
+        var policyBattery: Int? = null
+        var lastGoodBattery: Int? = null
+        var lastHeadcount: Int? = null
+        var radio: RadioState = RadioState.UNKNOWN
+        var receiver: AutoCloseable? = null
+        var set: SetState = SetState.None
+        var airKey: Key? = null
+        var airPhase: AdvPhase? = null
+        var pendingPhase: AdvPhase? = null
+        var pendingNote: UpdateNote? = null
+        var error: AdvertisingError? = null
+        var failures = 0
+        var everOnAir = false
+        var heartbeatDue = 0L
+        var heartbeatFired: Pair<Long, Long>? = null
+        var disabledAt = 0L
+    }
+
+    private data class PendingStop(val gen: Int, val sid: Long)
+
+    private val commands = Channel<Cmd>(Channel.UNLIMITED)
+    private val attached = AtomicBoolean(false)
+    private var sink: (SosEvent) -> Unit = {}
+
+    private var session: Session? = null
+    private var pendingStop: PendingStop? = null
+    private var generation = 0
+    private var epochSeq = 0
+    private var tokenSeq = 0
+    private val timerJobs = EnumMap<TimerKind, Job>(TimerKind::class.java)
+    private val timerTokens = EnumMap<TimerKind, Int>(TimerKind::class.java)
+
+    private val callbacks = object : BleCallbacks {
+        override fun onStarted(generation: Int, status: BleStatus, txDbm: Int) {
+            commands.trySend(Cmd.Started(generation, status, txDbm))
+        }
+
+        override fun onDataSet(generation: Int, status: BleStatus) {
+            commands.trySend(Cmd.DataSet(generation, status))
+        }
+
+        override fun onParamsUpdated(generation: Int, status: BleStatus) {
+            commands.trySend(Cmd.ParamsUpdated(generation, status))
+        }
+
+        override fun onEnabled(generation: Int, enabled: Boolean, status: BleStatus) {
+            commands.trySend(Cmd.Enabled(generation, enabled, status))
+        }
+
+        override fun onStopped(generation: Int) {
+            commands.trySend(Cmd.Stopped(generation))
+        }
+    }
+
+    /**
+     * Tasarım §3.5: aktörü başlatır; olaylar [sink]'e (= `controller::send`) gider. O ana kadar gelen
+     * komutlar kanalda bekler. İkinci çağrı yok sayılır.
+     */
+    fun attach(sink: (SosEvent) -> Unit) {
+        if (!attached.compareAndSet(false, true)) return
+        this.sink = sink
+        scope.launch {
+            for (cmd in commands) handle(cmd)
+        }
+    }
+
+    override fun start(active: SosState.SosActive) {
+        commands.trySend(Cmd.Start(active))
+    }
+
+    override fun update(active: SosState.SosActive) {
+        commands.trySend(Cmd.Update(active))
+    }
+
+    override fun stop() {
+        commands.trySend(Cmd.Stop)
+    }
+
+    private suspend fun handle(cmd: Cmd) {
+        try {
+            when (cmd) {
+                is Cmd.Start -> onStart(cmd.active)
+                is Cmd.Update -> onUpdate(cmd.active)
+                Cmd.Stop -> onStop()
+                is Cmd.Radio -> onRadio(cmd.epoch, cmd.state)
+                is Cmd.Started -> onSetStarted(cmd.gen, cmd.status, cmd.txDbm)
+                is Cmd.DataSet -> onDataSet(cmd.gen, cmd.status)
+                is Cmd.ParamsUpdated -> onParamsUpdated(cmd.gen, cmd.status)
+                is Cmd.Enabled -> onEnabled(cmd.gen, cmd.enabled, cmd.status)
+                is Cmd.Stopped -> onSetStopped(cmd.gen)
+                is Cmd.TimerFired -> onTimer(cmd.kind, cmd.token)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Bir komutun beklenmeyen hatası aktörü durdurmaz.
+            log.debug("sos broadcast command failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    // ---- start / update / stop -------------------------------------------------------------------
+
+    private suspend fun onStart(active: SosState.SosActive) {
+        val s = session
+        if (s != null && s.startedAtEpochMs == active.startedAtEpochMs) {
+            // Q2 (c): aynı SOS. Aynı (sid, seq) ise yalnızca "yayında olduğundan emin ol".
+            if (s.current.sessionId != active.sessionId || s.current.seq != active.seq) onUpdate(active)
+            ensureOnAir(s)
+            return
+        }
+        // Farklı başlangıç zamanı = yeni SOS (arada stop gelmediyse): tam sıfırlama.
+        if (s != null) endSession(s)
+        beginSession(active)
+    }
+
+    private suspend fun beginSession(active: SosState.SosActive) {
+        val el = now()
+        log.debug("AC01 broadcaster.start=$el")
+        val anchor = el - (wallClock() - active.startedAtEpochMs).coerceAtLeast(0L)
+        val s = Session(++epochSeq, active.startedAtEpochMs, anchor, active)
+        session = s
+        s.receiver = try {
+            btState.observe { state -> commands.trySend(Cmd.Radio(s.epoch, state)) }
+        } catch (e: Exception) {
+            log.debug("sos broadcast bt receiver failed: ${e.javaClass.simpleName}")
+            null
+        }
+        s.radio = readRadio()
+        val bat = readBattery(s)
+        decidePhase(s, bat)
+        broadcastLog.start(active.sessionId, active.seq, s.phase, bat)
+        val degraded = buildBytes(s, active, bat)
+        log.debug("sos broadcast start sid=${active.sessionId} seq=${active.seq} phase=${s.phase} radio=${s.radio}")
+        armHeartbeat(s, degraded)
+        if (el - anchor < IntervalPolicy.FIRST_PHASE_MS) arm(TimerKind.PHASE, anchor + IntervalPolicy.FIRST_PHASE_MS)
+        if (s.bytes == null) return
+        when (s.radio) {
+            // Q5: adaptör hiç yoksa denemenin sonucu kalıcı NOT_SUPPORTED olur.
+            RadioState.ON, RadioState.NO_ADAPTER -> attemptStart(s)
+            else -> recordError(s, AdvertisingError.BLUETOOTH_OFF, LogOp.START)
+        }
+    }
+
+    private suspend fun onUpdate(active: SosState.SosActive) {
+        val s = session ?: run {
+            log.debug("sos broadcast update ignored: idle")
+            return
+        }
+        val previous = s.current
+        if (previous.sessionId == active.sessionId && previous.seq == active.seq) return
+        s.current = active
+        if (previous.sessionId != active.sessionId) broadcastLog.rotate(active.sessionId, previous.sessionId, active.seq)
+        val hb = s.heartbeatFired
+        s.heartbeatFired = null
+        val bat = readBattery(s)
+        val degraded = buildBytes(s, active, bat)
+        armHeartbeat(s, degraded)
+        decidePhase(s, bat)
+        val note = UpdateNote(heartbeat = hb != null, lateMs = hb?.let { it.second - it.first }, bat = bat)
+        when (s.set) {
+            SetState.None -> {
+                broadcastLog.update(active.sessionId, active.seq, s.phase, bat, onAir = false, note.heartbeat, note.lateMs)
+                if (hb != null) heartbeatRetryPoint(s)
+            }
+            else -> {
+                s.pendingPhase = s.phase
+                s.pendingNote = merge(s.pendingNote, note)
+                if (s.set is SetState.Live) continuePending(s)
+            }
+        }
+    }
+
+    private fun onStop() {
+        val s = session ?: run {
+            log.debug("sos broadcast stop ignored: idle")
+            return
+        }
+        val el = now()
+        log.debug("AC01 broadcaster.stop=$el")
+        broadcastLog.stop(s.current.sessionId, s.current.seq)
+        val gen = endSession(s)
+        if (gen != null) {
+            pendingStop = PendingStop(gen, s.current.sessionId)
+        } else {
+            log.debug("AC01 stopped=$el")
+            broadcastLog.stopped(s.current.sessionId)
+        }
+    }
+
+    /** Zamanlayıcılar, alıcı ve set kapanır. Dönen değer: durdurulması istenen setin kuşağı (yoksa null). */
+    private fun endSession(s: Session): Int? {
+        TimerKind.entries.forEach { cancel(it) }
+        try {
+            s.receiver?.close()
+        } catch (e: Exception) {
+            log.debug("sos broadcast bt receiver close failed: ${e.javaClass.simpleName}")
+        }
+        s.receiver = null
+        session = null
+        val gen = genOf(s.set) ?: return null
+        radio.stop(gen)
+        s.set = SetState.None
+        return gen
+    }
+
+    // ---- radyo ------------------------------------------------------------------------------------
+
+    private fun onRadio(epoch: Int, state: RadioState) {
+        val s = session ?: return
+        if (s.epoch != epoch) return
+        s.radio = state
+        when (state) {
+            RadioState.TURNING_OFF, RadioState.OFF -> onRadioOff(s)
+            RadioState.ON -> onRadioOn(s)
+            else -> Unit
+        }
+    }
+
+    private fun onRadioOff(s: Session) {
+        if (isPermanent(s)) return
+        if (s.set == SetState.None && s.error == AdvertisingError.BLUETOOTH_OFF) return
+        tearDown(s)
+        cancel(TimerKind.RETRY)
+        recordError(s, AdvertisingError.BLUETOOTH_OFF, LogOp.START)
+    }
+
+    private fun onRadioOn(s: Session) {
+        if (s.set != SetState.None || isPermanent(s)) return
+        s.failures = 0
+        attemptStart(s)
+    }
+
+    // ---- set işlemleri ----------------------------------------------------------------------------
+
+    /** Önbellekteki baytlarla yeni set (yeni kuşak). Evre şimdiki zaman ve pile göre seçilir. */
+    private fun attemptStart(s: Session) {
+        val bytes = s.bytes ?: return
+        val key = s.bytesKey ?: return
+        cancel(TimerKind.RETRY)
+        decidePhase(s, readBattery(s))
+        val gen = ++generation
+        s.pendingPhase = null
+        val failure = radio.start(gen, AdvParams(s.phase, txPowerLevel), bytes.copyOf(), callbacks)
+        if (failure != null) {
+            fail(s, RetryPolicy.map(failure), LogOp.START, stopSet = false)
+            return
+        }
+        s.set = SetState.Starting(gen, key, s.phase)
+        arm(TimerKind.WATCHDOG, now() + OP_TIMEOUT_MS)
+    }
+
+    private fun onSetStarted(gen: Int, status: BleStatus, txDbm: Int) {
+        val s = session
+        val set = s?.set
+        if (s == null || set !is SetState.Starting || set.gen != gen) {
+            // Durdurulmuş ya da eski kuşağın geç gelen başarısı: yetim set yayında kalmasın. Yaşayan setin
+            // yinelenen geri çağrısı ise yok sayılır.
+            if (status == BleStatus.SUCCESS && (s == null || genOf(s.set) != gen)) {
+                log.debug("sos broadcast stray set gen=$gen stopped")
+                radio.stop(gen)
+            }
+            return
+        }
+        cancel(TimerKind.WATCHDOG)
+        if (status != BleStatus.SUCCESS) {
+            fail(s, RetryPolicy.map(BleFailure.Status(status)), LogOp.START, stopSet = true)
+            return
+        }
+        s.set = SetState.Live(gen)
+        s.airKey = set.key
+        s.airPhase = set.phase
+        s.failures = 0
+        s.error = null
+        cancel(TimerKind.RETRY)
+        sink(SosEvent.AdvertisingStarted)
+        if (!s.everOnAir) {
+            s.everOnAir = true
+            log.debug("AC01 onair=${now()}")
+            broadcastLog.onAir(set.key.sid, set.key.seq, set.phase, txDbm)
+        } else {
+            log.debug("sos broadcast resumed gen=$gen")
+            broadcastLog.resumed(set.key.sid, set.key.seq, set.phase)
+        }
+        continuePending(s)
+    }
+
+    /** Set Live iken bekleyen işler: önce evre, sonra yeni veri (her seferinde tek işlem). */
+    private fun continuePending(s: Session) {
+        val live = s.set as? SetState.Live ?: return
+        val target = s.pendingPhase
+        s.pendingPhase = null
+        if (target != null && target != s.airPhase) {
+            beginOp(s, live.gen, OpKind.DISABLE, key = null, phase = target)
+            return
+        }
+        val bytes = s.bytes
+        val key = s.bytesKey
+        if (bytes != null && key != null && key != s.airKey) {
+            beginOp(s, live.gen, OpKind.DATA, key = key, phase = null, data = bytes)
+        }
+    }
+
+    private fun beginOp(s: Session, gen: Int, kind: OpKind, key: Key?, phase: AdvPhase?, data: ByteArray? = null) {
+        val failure = when (kind) {
+            OpKind.DATA -> radio.setData(gen, data!!.copyOf())
+            OpKind.DISABLE -> radio.setEnabled(gen, false)
+            OpKind.PARAMS -> radio.setParams(gen, AdvParams(phase!!, txPowerLevel))
+            OpKind.ENABLE -> radio.setEnabled(gen, true)
+        }
+        if (failure != null) {
+            fail(s, RetryPolicy.map(failure), logOp(kind), stopSet = true)
+            return
+        }
+        s.set = SetState.Op(gen, kind, key, phase)
+        arm(TimerKind.WATCHDOG, now() + OP_TIMEOUT_MS)
+    }
+
+    private fun currentOp(gen: Int, kind: OpKind): Pair<Session, SetState.Op>? {
+        val s = session ?: return null
+        val op = s.set as? SetState.Op ?: return null
+        return if (op.gen == gen && op.kind == kind) s to op else null
+    }
+
+    private fun onDataSet(gen: Int, status: BleStatus) {
+        val (s, op) = currentOp(gen, OpKind.DATA) ?: return
+        cancel(TimerKind.WATCHDOG)
+        if (status != BleStatus.SUCCESS) {
+            fail(s, RetryPolicy.map(BleFailure.Status(status)), LogOp.DATA, stopSet = true)
+            return
+        }
+        val key = op.key!!
+        s.set = SetState.Live(gen)
+        s.airKey = key
+        val note = s.pendingNote
+        s.pendingNote = null
+        broadcastLog.update(key.sid, key.seq, s.airPhase ?: s.phase, note?.bat, onAir = true, note?.heartbeat == true, note?.lateMs)
+        continuePending(s)
+    }
+
+    private fun onEnabled(gen: Int, enabled: Boolean, status: BleStatus) {
+        val kind = if (enabled) OpKind.ENABLE else OpKind.DISABLE
+        val (s, op) = currentOp(gen, kind) ?: return
+        cancel(TimerKind.WATCHDOG)
+        if (status != BleStatus.SUCCESS) {
+            fail(s, RetryPolicy.map(BleFailure.Status(status)), LogOp.ENABLE, stopSet = true)
+            return
+        }
+        val target = op.phase!!
+        if (!enabled) {
+            s.disabledAt = now()
+            beginOp(s, gen, OpKind.PARAMS, key = null, phase = target)
+            return
+        }
+        val from = s.airPhase
+        s.set = SetState.Live(gen)
+        s.airPhase = target
+        log.debug("sos broadcast phase $from -> $target offair=${now() - s.disabledAt}ms")
+        if (from != null) broadcastLog.phase(from, target, s.policyBattery)
+        continuePending(s)
+    }
+
+    private fun onParamsUpdated(gen: Int, status: BleStatus) {
+        val (s, op) = currentOp(gen, OpKind.PARAMS) ?: return
+        cancel(TimerKind.WATCHDOG)
+        if (status != BleStatus.SUCCESS) {
+            fail(s, RetryPolicy.map(BleFailure.Status(status)), LogOp.PARAMS, stopSet = true)
+            return
+        }
+        beginOp(s, gen, OpKind.ENABLE, key = null, phase = op.phase)
+    }
+
+    private fun onSetStopped(gen: Int) {
+        val stop = pendingStop
+        if (stop != null && stop.gen == gen) {
+            pendingStop = null
+            log.debug("AC01 stopped=${now()}")
+            broadcastLog.stopped(stop.sid)
+            return
+        }
+        val s = session ?: return
+        if (genOf(s.set) != gen) return
+        // Bizim istemediğimiz durma (ör. BT kapanırken yığın seti kaldırdı).
+        cancel(TimerKind.WATCHDOG)
+        s.set = SetState.None
+        s.airKey = null
+        s.airPhase = null
+        s.radio = readRadio()
+        val err = if (s.radio == RadioState.ON) AdvertisingError.INTERNAL_ERROR else AdvertisingError.BLUETOOTH_OFF
+        fail(s, err, LogOp.START, stopSet = false)
+    }
+
+    // ---- hata ve yeniden deneme -------------------------------------------------------------------
+
+    /** Başarısız deneme ya da işlem: set kaldırılır (varsa), hata bildirilir ve sınıfına göre beklenir. */
+    private fun fail(s: Session, err: AdvertisingError, op: LogOp, stopSet: Boolean) {
+        if (stopSet) tearDown(s) else clearSet(s)
+        if (err == AdvertisingError.BLUETOOTH_OFF) s.radio = readRadio()
+        recordError(s, err, op)
+    }
+
+    private fun recordError(s: Session, err: AdvertisingError, op: LogOp) {
+        s.error = err
+        sink(SosEvent.AdvertisingFailed(err))
+        val sid = s.current.sessionId
+        val seq = s.current.seq
+        if (err == AdvertisingError.BLUETOOTH_OFF) broadcastLog.interrupted(sid, seq) else broadcastLog.error(sid, seq, err, op)
+        log.debug("sos broadcast failed: $err op=${op.key}")
+        when (RetryPolicy.classify(err)) {
+            ErrorClass.TRANSIENT -> {
+                s.failures++
+                RetryPolicy.ladderDelayMs(ErrorClass.TRANSIENT, s.failures)?.let { arm(TimerKind.RETRY, now() + it) }
+            }
+            ErrorClass.PERMISSION -> s.failures++
+            ErrorClass.WAIT_FOR_RADIO, ErrorClass.PERMANENT -> Unit
+        }
+    }
+
+    /** Set varsa durdurulur (adaptör istisna atmaz); kuşak düşer, eski geri çağrılar atılır. */
+    private fun tearDown(s: Session) {
+        genOf(s.set)?.let { radio.stop(it) }
+        clearSet(s)
+    }
+
+    private fun clearSet(s: Session) {
+        cancel(TimerKind.WATCHDOG)
+        s.set = SetState.None
+        s.airKey = null
+        s.airPhase = null
+        s.pendingPhase = null
+    }
+
+    /**
+     * Kalp atışının yol açtığı güncelleme, yayında set yokken: hata yeniden bildirilir (#4 arada silmiş ya da
+     * değiştirmiş olabilir, tasarım §3.4) ve K5'e göre bir deneme yapılır.
+     */
+    private fun heartbeatRetryPoint(s: Session) {
+        s.error?.let { sink(SosEvent.AdvertisingFailed(it)) }
+        if (isPermanent(s) || timerTokens.containsKey(TimerKind.RETRY)) return
+        if (s.error == AdvertisingError.BLUETOOTH_OFF) s.failures = 0
+        tryIfRadioOn(s)
+    }
+
+    /** Q2 (c): servis yeniden başladı; set yoksa hemen denenir (merdiven baştan), varsa hiçbir şey yapılmaz. */
+    private fun ensureOnAir(s: Session) {
+        if (s.set != SetState.None) return
+        log.debug("sos broadcast ensure on air")
+        s.error?.let { sink(SosEvent.AdvertisingFailed(it)) }
+        if (isPermanent(s)) return
+        s.failures = 0
+        tryIfRadioOn(s)
+    }
+
+    /** Alıcı izin eksikliği ya da kaçan olay yüzünden eski kalmış olabilir: radyo yeniden okunur. */
+    private fun tryIfRadioOn(s: Session) {
+        s.radio = readRadio()
+        if (s.radio == RadioState.ON || s.radio == RadioState.NO_ADAPTER) {
+            attemptStart(s)
+        } else if (s.error != AdvertisingError.BLUETOOTH_OFF) {
+            cancel(TimerKind.RETRY)
+            recordError(s, AdvertisingError.BLUETOOTH_OFF, LogOp.START)
+        }
+    }
+
+    private fun isPermanent(s: Session): Boolean = s.error?.let { RetryPolicy.classify(it) == ErrorClass.PERMANENT } == true
+
+    // ---- zamanlayıcılar ---------------------------------------------------------------------------
+
+    private fun onTimer(kind: TimerKind, token: Int) {
+        if (timerTokens[kind] != token) return
+        timerTokens.remove(kind)
+        timerJobs.remove(kind)
+        val s = session ?: return
+        when (kind) {
+            TimerKind.HEARTBEAT -> {
+                val fired = now()
+                s.heartbeatFired = s.heartbeatDue to fired
+                log.debug("sos heartbeat late=${fired - s.heartbeatDue}ms")
+                sink(SosEvent.Heartbeat)
+                // Olay kaybolsa ya da yok sayılsa da tempo sürsün.
+                s.heartbeatDue = fired + HEARTBEAT_MS
+                arm(TimerKind.HEARTBEAT, s.heartbeatDue)
+            }
+            TimerKind.PHASE -> {
+                decidePhase(s, readBattery(s))
+                if (s.set != SetState.None) {
+                    s.pendingPhase = s.phase
+                    continuePending(s)
+                }
+            }
+            TimerKind.RETRY -> if (s.set == SetState.None && !isPermanent(s)) tryIfRadioOn(s)
+            TimerKind.WATCHDOG -> if (s.set != SetState.None) {
+                val op = when (val set = s.set) {
+                    is SetState.Op -> logOp(set.kind)
+                    else -> LogOp.START
+                }
+                log.debug("sos broadcast watchdog: no callback for ${op.key}")
+                fail(s, RetryPolicy.map(BleFailure.Watchdog), LogOp.WATCHDOG, stopSet = true)
+            }
+        }
+    }
+
+    private fun armHeartbeat(s: Session, degraded: Boolean) {
+        s.heartbeatDue = now() + if (degraded) DEGRADED_HEARTBEAT_MS else HEARTBEAT_MS
+        arm(TimerKind.HEARTBEAT, s.heartbeatDue)
+    }
+
+    /**
+     * elapsedRealtime'ı en çok [TICK_MS] arayla okuyan döngü (Q3 a): CPU uykudayken `delay` ilerlemeyebilir;
+     * döngü ilk uyanışta gecikmeyi fark eder. WakeLock yok (D18).
+     */
+    private fun arm(kind: TimerKind, dueElapsedMs: Long) {
+        cancel(kind)
+        val token = ++tokenSeq
+        timerTokens[kind] = token
+        timerJobs[kind] = scope.launch {
+            while (true) {
+                val left = dueElapsedMs - now()
+                if (left <= 0) break
+                delay(minOf(left, TICK_MS))
+            }
+            commands.trySend(Cmd.TimerFired(kind, token))
+        }
+    }
+
+    private fun cancel(kind: TimerKind) {
+        timerJobs.remove(kind)?.cancel()
+        timerTokens.remove(kind)
+    }
+
+    // ---- girdiler ---------------------------------------------------------------------------------
+
+    private fun decidePhase(s: Session, bat: Int?) {
+        val d = IntervalPolicy.decide(now() - s.anchorElapsedMs, bat, s.latchedLow)
+        s.phase = d.phase
+        s.latchedLow = d.latchedLow
+        s.policyBattery = bat
+    }
+
+    /**
+     * E3: (sid, seq) için baytlar bir kez kurulur. K3 kapısı en çok 1 sn beklenir; zaman aşımı ya da hata
+     * sağlığı HİÇ göndermez (AC-27) ve kişi sayısı için son bilineni kullanır. Dönen değer: girdi alınamadı.
+     */
+    private suspend fun buildBytes(s: Session, active: SosState.SosActive, bat: Int?): Boolean {
+        val read = try {
+            withTimeoutOrNull(INPUTS_TIMEOUT_MS) { inputs.current() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        val degraded = read == null
+        val packetInputs = if (read != null) {
+            s.lastHeadcount = read.headcount
+            read
+        } else {
+            log.debug("sos broadcast inputs unavailable; health omitted")
+            PacketInputs(headcount = s.lastHeadcount ?: 1, health = HealthInfo.NONE)
+        }
+        try {
+            // Q4: okunamayan pil = bu oturumdaki son iyi değer, yoksa 0.
+            val built = PacketBuilder.build(active, packetInputs, bat ?: s.lastGoodBattery ?: 0, wallClock())
+            s.bytes = built.manufacturerData
+            s.bytesKey = Key(active.sessionId, active.seq)
+        } catch (e: IllegalArgumentException) {
+            // Programlama hatası (ör. geçersiz sid/seq): yayındaki önceki baytlar kalır.
+            log.debug("sos broadcast packet build failed")
+            recordError(s, AdvertisingError.DATA_TOO_LARGE, LogOp.BUILD)
+        }
+        return degraded
+    }
+
+    private fun readBattery(s: Session): Int? {
+        val value = try {
+            battery.percent()
+        } catch (e: Exception) {
+            null
+        }?.takeIf { it in 0..100 }
+        if (value != null) s.lastGoodBattery = value
+        return value
+    }
+
+    private fun readRadio(): RadioState = try {
+        btState.current()
+    } catch (e: Exception) {
+        RadioState.UNKNOWN
+    }
+
+    private fun now(): Long = clock.elapsedRealtimeMillis()
+
+    private fun genOf(set: SetState): Int? = when (set) {
+        SetState.None -> null
+        is SetState.Starting -> set.gen
+        is SetState.Live -> set.gen
+        is SetState.Op -> set.gen
+    }
+
+    private fun logOp(kind: OpKind): LogOp = when (kind) {
+        OpKind.DATA -> LogOp.DATA
+        OpKind.PARAMS -> LogOp.PARAMS
+        OpKind.DISABLE, OpKind.ENABLE -> LogOp.ENABLE
+    }
+
+    private fun merge(old: UpdateNote?, new: UpdateNote): UpdateNote =
+        if (old == null) new else UpdateNote(old.heartbeat || new.heartbeat, new.lateMs ?: old.lateMs, new.bat)
+
+    companion object {
+        const val HEARTBEAT_MS = 300_000L
+        const val DEGRADED_HEARTBEAT_MS = 30_000L
+        const val TICK_MS = 10_000L
+        const val OP_TIMEOUT_MS = 5_000L
+        const val INPUTS_TIMEOUT_MS = 1_000L
+
+        /** = `AdvertisingSetParameters.TX_POWER_HIGH` (Q1: her evrede); IntervalPolicyTest denetler. */
+        const val TX_POWER_HIGH_DBM = 1
+    }
+}

@@ -1,0 +1,229 @@
+package com.connect.mobile.sos.broadcast
+
+import com.connect.mobile.auth.grant.MonotonicClock
+import com.connect.mobile.readiness.RadioState
+import com.connect.mobile.sos.AdvertisingError
+import com.connect.mobile.sos.SosEvent
+import com.connect.mobile.sos.SosState
+import com.connect.mobile.util.AppLogger
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
+
+// OSP-88: BleSosBroadcaster testlerinin sahteleri (tasarım §7.1).
+
+/** Sanal zamanla ilerleyen monoton saat; [jump] CPU uykusunu (zamanlayıcı ilerlemeden saat ilerler) taklit eder. */
+class JumpClock(private val scheduler: TestCoroutineScheduler, private val base: Long = 3_600_000L) : MonotonicClock {
+    var jump = 0L
+    override fun elapsedRealtimeMillis(): Long = base + scheduler.currentTime + jump
+    override fun bootCount(): Int = 1
+}
+
+/** AdvertisingSet sahtesi: her çağrıyı kuşağıyla kaydeder; geri çağrıları test verir. */
+class FakeBleAdvertiser : BleAdvertiserPort {
+    data class StartCall(val gen: Int, val params: AdvParams, val data: ByteArray)
+
+    val calls = mutableListOf<String>()
+    val starts = mutableListOf<StartCall>()
+    val dataSets = mutableListOf<Pair<Int, ByteArray>>()
+    val stops = mutableListOf<Int>()
+    private var callbacks: BleCallbacks? = null
+
+    /** Sıradaki start çağrılarının eşzamanlı sonucu (boşsa null = istendi). */
+    val startFailures = ArrayDeque<BleFailure?>()
+    var setDataFailure: BleFailure? = null
+
+    val lastGen: Int get() = starts.last().gen
+
+    override fun start(generation: Int, params: AdvParams, manufacturerData: ByteArray, callbacks: BleCallbacks): BleFailure? {
+        this.callbacks = callbacks
+        calls += "start:$generation:${params.phase}:tx=${params.txPowerLevel}"
+        starts += StartCall(generation, params, manufacturerData)
+        return startFailures.removeFirstOrNull()
+    }
+
+    override fun setData(generation: Int, manufacturerData: ByteArray): BleFailure? {
+        calls += "data:$generation"
+        dataSets += generation to manufacturerData
+        return setDataFailure
+    }
+
+    override fun setEnabled(generation: Int, enabled: Boolean): BleFailure? {
+        calls += "enable:$generation:$enabled"
+        return null
+    }
+
+    override fun setParams(generation: Int, params: AdvParams): BleFailure? {
+        calls += "params:$generation:${params.phase}"
+        return null
+    }
+
+    override fun stop(generation: Int): BleFailure? {
+        calls += "stop:$generation"
+        stops += generation
+        return null
+    }
+
+    fun completeStart(gen: Int = lastGen, status: BleStatus = BleStatus.SUCCESS, tx: Int = 1) =
+        callbacks!!.onStarted(gen, status, tx)
+
+    fun completeData(gen: Int = lastGen, status: BleStatus = BleStatus.SUCCESS) = callbacks!!.onDataSet(gen, status)
+    fun completeEnabled(enabled: Boolean, gen: Int = lastGen, status: BleStatus = BleStatus.SUCCESS) =
+        callbacks!!.onEnabled(gen, enabled, status)
+
+    fun completeParams(gen: Int = lastGen, status: BleStatus = BleStatus.SUCCESS) = callbacks!!.onParamsUpdated(gen, status)
+    fun completeStopped(gen: Int = lastGen) = callbacks!!.onStopped(gen)
+}
+
+/** Radyo durumu sahtesi; [observe] dinleyiciyi yakalar. */
+class FakeBtState(var state: RadioState = RadioState.ON) : BluetoothStateSource {
+    var listener: ((RadioState) -> Unit)? = null
+    var opened = 0
+    var closed = 0
+
+    override fun current(): RadioState = state
+
+    override fun observe(listener: (RadioState) -> Unit): AutoCloseable {
+        opened++
+        this.listener = listener
+        return AutoCloseable {
+            closed++
+            this.listener = null
+        }
+    }
+
+    val isObserving: Boolean get() = listener != null
+
+    /** Alıcının teslim ettiği yayın. */
+    fun emit(newState: RadioState) {
+        state = newState
+        listener?.invoke(newState)
+    }
+}
+
+class FakeBattery(var value: Int? = 80) : BatteryReader {
+    override fun percent(): Int? = value
+}
+
+/** K3 kapısı sahtesi: değer, gecikme ve hata betiklenebilir. */
+class FakeInputs(var inputs: PacketInputs = PacketInputs.NO_PROFILE) : PacketInputsSource {
+    var delayMs = 0L
+    var fail = false
+    var reads = 0
+
+    override suspend fun current(): PacketInputs {
+        reads++
+        if (delayMs > 0) delay(delayMs)
+        if (fail) throw IllegalStateException("profile store broken")
+        return inputs
+    }
+}
+
+/** Yayın günlüğü kaydı: olay adı + ilkel argümanlar. */
+class RecordingBroadcastLog : BroadcastLog {
+    val events = mutableListOf<String>()
+
+    override fun start(sid: Long, seq: Int, phase: AdvPhase, bat: Int?) {
+        events += "start sid=$sid seq=$seq ph=$phase bat=$bat"
+    }
+
+    override fun onAir(sid: Long, seq: Int, phase: AdvPhase, txDbm: Int) {
+        events += "on_air sid=$sid seq=$seq ph=$phase tx=$txDbm"
+    }
+
+    override fun update(sid: Long, seq: Int, phase: AdvPhase, bat: Int?, onAir: Boolean, heartbeat: Boolean, lateMs: Long?) {
+        events += "update sid=$sid seq=$seq ph=$phase bat=$bat air=$onAir hb=$heartbeat late=$lateMs"
+    }
+
+    override fun rotate(sid: Long, previousSid: Long, seq: Int) {
+        events += "rotate sid=$sid psid=$previousSid seq=$seq"
+    }
+
+    override fun phase(from: AdvPhase, to: AdvPhase, bat: Int?) {
+        events += "phase from=$from ph=$to bat=$bat"
+    }
+
+    override fun interrupted(sid: Long, seq: Int) {
+        events += "interrupted sid=$sid seq=$seq"
+    }
+
+    override fun error(sid: Long, seq: Int, err: AdvertisingError, op: LogOp) {
+        events += "error sid=$sid seq=$seq err=$err op=${op.key}"
+    }
+
+    override fun resumed(sid: Long, seq: Int, phase: AdvPhase) {
+        events += "resumed sid=$sid seq=$seq ph=$phase"
+    }
+
+    override fun stop(sid: Long, seq: Int) {
+        events += "stop sid=$sid seq=$seq"
+    }
+
+    override fun stopped(sid: Long) {
+        events += "stopped sid=$sid"
+    }
+
+    fun named(ev: String) = events.filter { it.startsWith("$ev ") }
+}
+
+/**
+ * #4'ün yayıncıya bakan kısmının sahtesi: olayları kaydeder; Heartbeat'te seq + 1 yapıp update() çağırır
+ * (D9). [echoHeartbeat] false ise yalnızca kaydeder.
+ */
+class EchoController(var active: SosState.SosActive, var echoHeartbeat: Boolean = true) {
+    val events = mutableListOf<SosEvent>()
+    lateinit var broadcaster: BleSosBroadcaster
+
+    fun send(e: SosEvent) {
+        events += e
+        if (e == SosEvent.Heartbeat && echoHeartbeat) {
+            active = active.copy(seq = active.seq + 1)
+            broadcaster.update(active)
+        }
+    }
+
+    fun failures(): List<AdvertisingError> = events.filterIsInstance<SosEvent.AdvertisingFailed>().map { it.error }
+    fun count(e: SosEvent) = events.count { it == e }
+}
+
+/** Gerçek yayıncı + sahteler; [TestScope.backgroundScope] ve sanal saatle. */
+class BRig(
+    scope: TestScope,
+    val active: SosState.SosActive = DEFAULT_ACTIVE,
+    radioState: RadioState = RadioState.ON,
+    batteryPct: Int? = 80,
+    var wall: Long = DEFAULT_ACTIVE.startedAtEpochMs,
+    attach: Boolean = true,
+    broadcastLog: BroadcastLog? = null,
+) {
+    val clock = JumpClock(scope.testScheduler)
+    val radio = FakeBleAdvertiser()
+    val bt = FakeBtState(radioState)
+    val battery = FakeBattery(batteryPct)
+    val inputs = FakeInputs()
+    val log = RecordingBroadcastLog()
+    val logs = mutableListOf<String>()
+    val controller = EchoController(active)
+    val broadcaster = BleSosBroadcaster(
+        scope = scope.backgroundScope,
+        radio = radio,
+        btState = bt,
+        battery = battery,
+        inputs = inputs,
+        broadcastLog = broadcastLog ?: log,
+        clock = clock,
+        wallClock = { wall },
+        log = AppLogger { logs += it },
+    )
+
+    init {
+        controller.broadcaster = broadcaster
+        if (attach) attach()
+    }
+
+    fun attach() = broadcaster.attach(controller::send)
+
+    companion object {
+        val DEFAULT_ACTIVE = SosState.SosActive(sessionId = 0xA1B2_C3D4L, seq = 0, startedAtEpochMs = 1_764_400_000_000L)
+    }
+}
