@@ -39,6 +39,8 @@ fun MissionScreen(
     // OSP-76: reconnection upload state and the "sign in online" action of step 3.
     sync: SyncBanner = SyncBanner.None,
     onSignInToUpload: () -> Unit = {},
+    // OSP-89: kurtarıcı çevrimdışı BLE tarama kontrolü yuvası; verilmezse çizilmez.
+    scanControls: (@Composable () -> Unit)? = null,
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     // Not remembered: a time-zone change does not recreate the activity, so format on every composition.
@@ -78,6 +80,7 @@ fun MissionScreen(
                 }
             }
         }
+        scanControls?.invoke()
         Button(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.mission_end_button))
         }
