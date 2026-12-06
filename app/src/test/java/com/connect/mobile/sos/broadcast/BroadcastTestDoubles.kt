@@ -121,6 +121,33 @@ class FakeInputs(var inputs: PacketInputs = PacketInputs.NO_PROFILE) : PacketInp
     }
 }
 
+/**
+ * R1 (b) kilidi sahtesi: her alışın süresini ve tutma aralıklarını (sanal saatle) kaydeder. Referans sayımsız:
+ * yeniden almak yeni bir aralık başlatır (Android'de süre yenilenir).
+ */
+class FakeBroadcastWakeLock(private val now: () -> Long) : BroadcastWakeLock {
+    var held = false
+    val timeouts = mutableListOf<Long>()
+    var releases = 0
+
+    /** Bir alıştan sonraki alışa ya da bırakmaya kadar geçen en uzun süre. */
+    var longestHoldMs = 0L
+    private var since = 0L
+
+    override fun acquire(timeoutMs: Long) {
+        if (held) longestHoldMs = maxOf(longestHoldMs, now() - since)
+        timeouts += timeoutMs
+        held = true
+        since = now()
+    }
+
+    override fun release() {
+        if (held) longestHoldMs = maxOf(longestHoldMs, now() - since)
+        held = false
+        releases++
+    }
+}
+
 /** Yayın günlüğü kaydı: olay adı + ilkel argümanlar. */
 class RecordingBroadcastLog : BroadcastLog {
     val events = mutableListOf<String>()
@@ -189,6 +216,7 @@ class EchoController(var active: SosState.SosActive, var echoHeartbeat: Boolean 
 }
 
 /** Gerçek yayıncı + sahteler; [TestScope.backgroundScope] ve sanal saatle. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class BRig(
     scope: TestScope,
     val active: SosState.SosActive = DEFAULT_ACTIVE,
@@ -206,6 +234,7 @@ class BRig(
     val log = RecordingBroadcastLog()
     val logs = mutableListOf<String>()
     val controller = EchoController(active)
+    val wake = FakeBroadcastWakeLock { scope.testScheduler.currentTime }
     val broadcaster = BleSosBroadcaster(
         scope = scope.backgroundScope,
         radio = radio,
@@ -216,6 +245,7 @@ class BRig(
         clock = clock,
         wallClock = { wall },
         log = AppLogger { logs += it },
+        wakeLock = wake,
     )
 
     init {

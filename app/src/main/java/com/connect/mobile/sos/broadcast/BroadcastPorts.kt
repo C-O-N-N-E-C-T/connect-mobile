@@ -107,3 +107,26 @@ fun interface PacketInputsSource {
         val NO_PROFILE = PacketInputsSource { PacketInputs.NO_PROFILE }
     }
 }
+
+/**
+ * OSP-88 review R1 (b): yayıncının çok adımlı ya da eşzamansız bir işlemi (oturum başlangıcı, kurtarma
+ * başlatması, K1 evre değişimi, veri güncellemesi, her yeniden deneme) sürerken CPU uykuya dalmasın diye süreli
+ * kilit (Android'de PARTIAL_WAKE_LOCK, referans sayımsız). İşlemler arasında asla tutulmaz; SosActive boyunca
+ * kilit yoktur (D18). Her alış en çok [MAX_TIMEOUT_MS] sürer; yeniden almak süreyi yeniler. Hiçbir yöntem
+ * yayıncıyı durduracak istisna atmamalıdır (yine de yayıncı yakalar).
+ */
+interface BroadcastWakeLock {
+    fun acquire(timeoutMs: Long)
+    fun release()
+
+    companion object {
+        /** Tek alışın üst sınırı (kullanıcı kararı R1 b: en çok 10 sn). */
+        const val MAX_TIMEOUT_MS = 10_000L
+
+        /** Kilitsiz (yalnızca kilidin konu olmadığı testler için). */
+        val NONE = object : BroadcastWakeLock {
+            override fun acquire(timeoutMs: Long) = Unit
+            override fun release() = Unit
+        }
+    }
+}

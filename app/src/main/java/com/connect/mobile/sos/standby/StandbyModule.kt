@@ -13,6 +13,7 @@ import com.connect.mobile.sos.broadcast.JsonlBroadcastLogWriter
 import com.connect.mobile.sos.broadcast.PacketInputsSource
 import com.connect.mobile.sos.broadcast.system.AndroidBatteryReader
 import com.connect.mobile.sos.broadcast.system.AndroidBleAdvertiser
+import com.connect.mobile.sos.broadcast.system.AndroidBroadcastWakeLock
 import com.connect.mobile.sos.broadcast.system.AndroidBluetoothStateSource
 import com.connect.mobile.sos.standby.system.AndroidCountdownWakeLock
 import com.connect.mobile.sos.standby.system.AppForegroundCallbacks
@@ -72,6 +73,8 @@ object StandbyModule {
             clock = monotonicClock,
             wallClock = System::currentTimeMillis,
             log = log,
+            // Review R1 (b): yalnızca tek bir yayın işlemi sürerken, en çok 10 sn'lik alışlarla.
+            wakeLock = AndroidBroadcastWakeLock(appContext),
         )
         val controller = StandbySosController(
             // Tek yazar: aktör ve zamanlayıcı aynı tek iş parçacıklı görünümde sırayla çalışır (§3.3).

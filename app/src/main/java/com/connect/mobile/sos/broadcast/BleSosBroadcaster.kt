@@ -37,6 +37,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Her set bir kuşak (generation) numarası alır; eski kuşağın geri çağrısı ve zamanlayıcısı atılır.
  * - Q2 (c): aynı SOS ve aynı (sid, seq) ile gelen [start] "yayında olduğundan emin ol" demektir
  *   (sid/seq/çapa/kalp atışı değişmez).
+ * - Review R1 (b): bir komut işlenirken ve bir Android işlemi (start, veri, evre değişiminin üç adımı)
+ *   geri çağrısını beklerken [wakeLock] tutulur (her alış en çok 10 sn); işlem bitince, başarısız olunca,
+ *   eskiyince ya da stop'ta bırakılır. İşlemler arasında (set Live ya da yok) kilit yoktur (D18, Q3 a).
  */
 class BleSosBroadcaster(
     private val scope: CoroutineScope,
@@ -48,6 +51,7 @@ class BleSosBroadcaster(
     private val clock: MonotonicClock,
     private val wallClock: () -> Long,
     private val log: AppLogger,
+    private val wakeLock: BroadcastWakeLock,
     private val txPowerLevel: Int = TX_POWER_HIGH_DBM,
 ) : SosBroadcaster {
 
@@ -120,6 +124,10 @@ class BleSosBroadcaster(
     private val timerJobs = EnumMap<TimerKind, Job>(TimerKind::class.java)
     private val timerTokens = EnumMap<TimerKind, Int>(TimerKind::class.java)
 
+    /** R1 (b): kilit şu an bizde mi ve hangi işlem için alındı (her yeni işlem süreyi yeniler). */
+    private var wakeHeld = false
+    private var wakeOp: SetState? = null
+
     private val callbacks = object : BleCallbacks {
         override fun onStarted(generation: Int, status: BleStatus, txDbm: Int) {
             commands.trySend(Cmd.Started(generation, status, txDbm))
@@ -167,6 +175,8 @@ class BleSosBroadcaster(
     }
 
     private suspend fun handle(cmd: Cmd) {
+        // R1 (b): komut işlenirken (girdi okuma, pil, paket kurma ve Android çağrısı dahil) CPU uyanık kalsın.
+        if (!wakeHeld) acquireWake()
         try {
             when (cmd) {
                 is Cmd.Start -> onStart(cmd.active)
@@ -185,6 +195,46 @@ class BleSosBroadcaster(
         } catch (e: Exception) {
             // Bir komutun beklenmeyen hatası aktörü durdurmaz.
             log.debug("sos broadcast command failed: ${e.javaClass.simpleName}")
+        } finally {
+            syncWake()
+        }
+    }
+
+    // ---- WakeLock (R1 b) --------------------------------------------------------------------------
+
+    /**
+     * Tek kural: bir Android işlemi geri çağrısını bekliyorsa (Starting ya da Op) kilit tutulur, yoksa
+     * bırakılır. Her yeni işlem kilidi yeniden alır (süre yenilenir, en çok 10 sn; işlem bekçisi 5 sn).
+     */
+    private fun syncWake() {
+        val set = session?.set
+        if (set !is SetState.Starting && set !is SetState.Op) {
+            wakeOp = null
+            releaseWake()
+            return
+        }
+        if (set !== wakeOp) {
+            wakeOp = set
+            acquireWake()
+        }
+    }
+
+    private fun acquireWake() {
+        wakeHeld = true
+        try {
+            wakeLock.acquire(WAKE_LOCK_MS)
+        } catch (e: Exception) {
+            log.debug("sos broadcast wake lock acquire failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun releaseWake() {
+        if (!wakeHeld) return
+        wakeHeld = false
+        try {
+            wakeLock.release()
+        } catch (e: Exception) {
+            log.debug("sos broadcast wake lock release failed: ${e.javaClass.simpleName}")
         }
     }
 
@@ -596,7 +646,8 @@ class BleSosBroadcaster(
 
     /**
      * elapsedRealtime'ı en çok [TICK_MS] arayla okuyan döngü (Q3 a): CPU uykudayken `delay` ilerlemeyebilir;
-     * döngü ilk uyanışta gecikmeyi fark eder. WakeLock yok (D18).
+     * döngü ilk uyanışta gecikmeyi fark eder. Zamanlayıcı beklerken WakeLock yok (D18); yalnızca bir işlemin
+     * geri çağrısı beklenirken (bekçi dahil) R1 (b) kilidi tutulur.
      */
     private fun arm(kind: TimerKind, dueElapsedMs: Long) {
         cancel(kind)
@@ -699,6 +750,9 @@ class BleSosBroadcaster(
         const val TICK_MS = 10_000L
         const val OP_TIMEOUT_MS = 5_000L
         const val INPUTS_TIMEOUT_MS = 1_000L
+
+        /** R1 (b): bir işlem için alınan kilidin süresi (üst sınır, işlem bekçisi 5 sn'den uzun). */
+        const val WAKE_LOCK_MS = BroadcastWakeLock.MAX_TIMEOUT_MS
 
         /** = `AdvertisingSetParameters.TX_POWER_HIGH` (Q1: her evrede); IntervalPolicyTest denetler. */
         const val TX_POWER_HIGH_DBM = 1
