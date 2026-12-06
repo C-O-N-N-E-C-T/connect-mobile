@@ -11,7 +11,6 @@ import android.bluetooth.le.PeriodicAdvertisingParameters
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Handler
 import androidx.core.content.ContextCompat
 import com.connect.mobile.protocol.SosProtocol
 import com.connect.mobile.readiness.RadioState
@@ -27,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * OSP-88 (#9): `AdvertisingSet` sarmalayıcısı (tasarım §4.1, §4.6.3). Her kuşak için ayrı bir
- * [AdvertisingSetCallback]; geri çağrılar ana iş parçacığında gelir (handler = null) ve yalnızca yayıncının
+ * [AdvertisingSetCallback]; geri çağrılar ana iş parçacığında gelir (Handler'sız aşırı yükleme) ve yalnızca yayıncının
  * kuyruğuna aktarılır. Kuşak tablosu ana iş parçacığında yazılıp yayıncı aktöründe okunduğu için eşzamanlı
  * haritadır. Hiçbir yöntem istisna atmaz: her SDK çağrısının istisnası [BleFailure]'a çevrilir.
  *
@@ -99,8 +98,9 @@ class AndroidBleAdvertiser(context: Context, private val log: AppLogger) : BleAd
                 null as AdvertiseData?,
                 0,
                 0,
+                // Handler'sız aşırı yükleme: platform geri çağrıları ana döngüye (main looper) gönderir. Açık bir
+                // null Handler verilmez; platform ona doğrudan post edeceği için geri çağrılar hiç gelmeyebilir.
                 callback,
-                null as Handler?,
             )
             null
         } catch (e: SecurityException) {
