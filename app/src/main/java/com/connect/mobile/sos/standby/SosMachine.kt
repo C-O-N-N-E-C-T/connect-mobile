@@ -39,6 +39,9 @@ sealed interface SosEffect {
 /**
  * Saf indirgeyicinin girdisi: o anki saatler ve ayar. [newSessionId] yalnızca yeni oturum gerektiğinde
  * çağrılır (sessionId üreteci tembel; FakeSosController ile aynı rastgele sayı sırası).
+ *
+ * @param hostRunning OSP-88 Q2 (c): nöbetçi servis şu an çalışıyor mu; servis yokken `AdvertisingStarted`
+ *   D8'in `PERMISSION_MISSING`'ini silmez.
  */
 data class ReduceContext(
     val nowElapsedMs: Long,
@@ -46,6 +49,7 @@ data class ReduceContext(
     val bootCount: Int,
     val countdownMs: Long,
     val newSessionId: () -> Long,
+    val hostRunning: Boolean,
 )
 
 /**

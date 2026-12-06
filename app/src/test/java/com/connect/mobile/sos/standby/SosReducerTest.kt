@@ -42,7 +42,8 @@ internal object R {
     val COUNTDOWN = SosMachine(countdown, true)
     val ACTIVE = SosMachine(active, true)
 
-    fun ctx(newSid: () -> Long = { NEW_SID }) = ReduceContext(NOW_ELAPSED, NOW_WALL, BOOT, COUNTDOWN_MS, newSid)
+    fun ctx(hostRunning: Boolean = true, newSid: () -> Long = { NEW_SID }) =
+        ReduceContext(NOW_ELAPSED, NOW_WALL, BOOT, COUNTDOWN_MS, newSid, hostRunning)
 
     val events: List<SosEvent> = listOf(
         SosEvent.StartStandby,
@@ -297,6 +298,52 @@ class SosReducerTest {
         assertTrue(active.next.standbyEnabled)
         assertTrue(active.persist)
         assertTrue(SosReducer.hostFailed(R.OFF).ignored)
+    }
+
+    // ---- OSP-88 Q2 (c): advertisingError'ın iki yazarı ------------------------------------------------
+
+    private val permissionMissing = SosMachine(R.active.copy(advertisingError = AdvertisingError.PERMISSION_MISSING), true)
+
+    @Test fun advertisingStartedKeepsPermissionMissingWhileHostIsDown() {
+        val t = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingStarted, R.ctx(hostRunning = false))
+        assertEquals(permissionMissing, t.next)
+        assertTrue(t.effects.isEmpty())
+        assertFalse(t.persist)
+    }
+
+    @Test fun advertisingStartedClearsPermissionMissingWhileHostRuns() {
+        val t = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingStarted, R.ctx(hostRunning = true))
+        assertEquals(R.ACTIVE, t.next)
+        assertFalse(t.persist)
+    }
+
+    @Test fun advertisingStartedClearsOtherErrorsEvenWhileHostIsDown() {
+        AdvertisingError.entries.filter { it != AdvertisingError.PERMISSION_MISSING }.forEach { err ->
+            val m = SosMachine(R.active.copy(advertisingError = err), true)
+            val t = SosReducer.reduce(m, SosEvent.AdvertisingStarted, R.ctx(hostRunning = false))
+            assertEquals("$err", R.ACTIVE, t.next)
+        }
+    }
+
+    @Test fun hostStartedClearsPermissionMissingAndEnsuresBroadcastWithSameSessionAndSeq() {
+        val t = SosReducer.hostStarted(permissionMissing)
+        assertEquals(R.ACTIVE, t.next)
+        // Aynı sessionId, seq ve başlangıç: yeni aktivasyon değil, "yayında olduğundan emin ol".
+        assertEquals(listOf(BroadcastStart(R.active)), t.effects)
+        assertEquals(R.active.sessionId, (t.effects.single() as BroadcastStart).active.sessionId)
+        assertEquals(R.active.seq, (t.effects.single() as BroadcastStart).active.seq)
+        assertFalse(t.persist)
+        assertFalse(t.ignored)
+    }
+
+    @Test fun hostStartedWithoutPermissionMissingEmitsNothing() {
+        listOf(R.OFF, R.STANDBY, R.COUNTDOWN, R.ACTIVE, SosMachine(R.active.copy(advertisingError = AdvertisingError.BLUETOOTH_OFF), true))
+            .forEach { m ->
+                val t = SosReducer.hostStarted(m)
+                assertTrue("$m", t.ignored)
+                assertTrue("$m", t.effects.isEmpty())
+                assertEquals(m, t.next)
+            }
     }
 
     @Test fun sessionIdIsCreatedLazilyOnlyOnActivation() {

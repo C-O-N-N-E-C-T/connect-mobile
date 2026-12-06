@@ -344,7 +344,15 @@ class StandbySosController(
         bootCount = clock.bootCount(),
         countdownMs = clampCountdownMs(settings.countdownMs()),
         newSessionId = { SeqPolicy.newSessionId(random) },
+        hostRunning = hostRunning(),
     )
+
+    /** OSP-88 Q2 (c): okunamazsa çalışmıyor sayılır (D8 hatası korunur). */
+    private fun hostRunning(): Boolean = try {
+        host.isRunning()
+    } catch (e: Exception) {
+        false
+    }
 
     /**
      * D2 + D3: kurucunun yayınladığı ilk değer. Kayıt değişmiyorsa geri yüklenen durumun kendisi. SosActive

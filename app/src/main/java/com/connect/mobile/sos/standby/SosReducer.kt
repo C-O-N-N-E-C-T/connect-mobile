@@ -63,8 +63,12 @@ object SosReducer {
                 ignored(m, e)
             }
             // Yayın hatası kalıcı tutulmaz (#9 geri yüklemeden sonra yeniden bildirir).
+            // OSP-88 Q2 (c): servis yokken D8'in PERMISSION_MISSING'i yayın başladı diye silinmez; diğer
+            // hatalar her zaman silinir.
             SosEvent.AdvertisingStarted -> if (s is SosState.SosActive) {
-                Transition(m.copy(state = s.copy(advertisingError = null)), emptyList(), persist = false, ignored = false)
+                val keep = s.advertisingError == AdvertisingError.PERMISSION_MISSING && !ctx.hostRunning
+                val next = if (keep) s else s.copy(advertisingError = null)
+                Transition(m.copy(state = next), emptyList(), persist = false, ignored = false)
             } else {
                 ignored(m, e)
             }
@@ -109,11 +113,15 @@ object SosReducer {
     /**
      * Review M2: servis yeniden ön plana geçti. D8'in SosActive'e koyduğu `PERMISSION_MISSING` kalkar
      * (yayın hatası kalıcı tutulmaz: persist yok). Diğer durumlarda etkisiz.
+     *
+     * OSP-88 Q2 (c): hata silinirken AYNI sessionId ve seq ile `BroadcastStart` da istenir; #9 bunu "yayında
+     * olduğundan emin ol" sayar ve set yoksa önbellekteki baytlarla hemen dener (yeni aktivasyon değildir).
      */
     fun hostStarted(m: SosMachine): Transition {
         val s = m.state
         return if (s is SosState.SosActive && s.advertisingError == AdvertisingError.PERMISSION_MISSING) {
-            Transition(m.copy(state = s.copy(advertisingError = null)), emptyList(), persist = false, ignored = false)
+            val active = s.copy(advertisingError = null)
+            Transition(m.copy(state = active), listOf(BroadcastStart(active)), persist = false, ignored = false)
         } else {
             Transition(m, emptyList(), persist = false, ignored = true)
         }

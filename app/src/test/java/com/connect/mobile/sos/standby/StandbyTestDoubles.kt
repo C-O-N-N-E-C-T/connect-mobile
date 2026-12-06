@@ -103,9 +103,13 @@ class FakeAlert(private val calls: Calls) : CountdownAlert {
 class FakeBroadcaster(private val calls: Calls, private val now: () -> Long = { 0L }) : SosBroadcaster {
     val startedAt = mutableListOf<Long>()
 
+    /** OSP-88 Q2 (c): start'a verilen tam değerler (sessionId/seq karşılaştırması için). */
+    val started = mutableListOf<SosState.SosActive>()
+
     override fun start(active: SosState.SosActive) {
         calls += "broadcast.start:seq=${active.seq}"
         startedAt += now()
+        started += active
     }
 
     override fun update(active: SosState.SosActive) {

@@ -426,4 +426,78 @@ class StandbySosControllerTest {
         assertEquals(SosState.Standby, late.controller.state.value)
         assertFalse("host.stop" in late.calls.list)
     }
+
+    // ---- OSP-88 Q2 (c) -----------------------------------------------------------------------------------
+
+    private fun Rig.active() = controller.state.value as SosState.SosActive
+
+    /** Servis yokken #9'un "yayın başladı" bildirimi D8'in PERMISSION_MISSING'ini gizlemez. */
+    @Test fun permissionMissingSurvivesAdvertisingStartedWhileHostIsDown() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        assertFalse(rig.host.isRunning())
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        step(rig, SosEvent.AdvertisingStarted)
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        // Servis çalışırken aynı bildirim hatayı siler.
+        rig.host.running = true
+        step(rig, SosEvent.AdvertisingStarted)
+        assertNull(rig.active().advertisingError)
+    }
+
+    /** Servis başlayınca PERMISSION_MISSING kalkar ve AYNI sessionId/seq ile BroadcastStart istenir. */
+    @Test fun hostStartedEnsuresBroadcastWithSameSessionAndSeq() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        step(rig, SosEvent.Heartbeat)
+        val before = rig.active()
+        val writes = rig.store.writes.size
+        rig.calls.clear()
+        rig.host.running = true
+        rig.controller.onHostStarted()
+        runCurrent()
+        assertEquals(listOf("broadcast.start:seq=${before.seq}"), rig.calls.list)
+        val ensured = rig.broadcaster.started.last()
+        assertEquals(before.sessionId, ensured.sessionId)
+        assertEquals(before.seq, ensured.seq)
+        assertEquals(before.startedAtEpochMs, ensured.startedAtEpochMs)
+        assertNull(ensured.advertisingError)
+        assertEquals(before.copy(advertisingError = null), rig.active())
+        assertEquals(writes, rig.store.writes.size)
+    }
+
+    /** Hemen denenen yayın da başarısız olursa #9 hatayı yeniden bildirir; durum yine hatayı gösterir. */
+    @Test fun failureOfEnsuredBroadcastIsShownAgain() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        rig.host.running = true
+        rig.controller.onHostStarted()
+        runCurrent()
+        assertNull(rig.active().advertisingError)
+        step(rig, SosEvent.AdvertisingFailed(AdvertisingError.PERMISSION_MISSING))
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        val sid = rig.active().sessionId
+        step(rig, SosEvent.AdvertisingStarted)
+        assertNull(rig.active().advertisingError)
+        assertEquals(sid, rig.active().sessionId)
+    }
+
+    /** Ön plana gelişte çalışan servis bulunursa da aynı "yayında olduğundan emin ol" istenir. */
+    @Test fun runningHostFoundOnForegroundAlsoEnsuresBroadcast() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        val before = rig.active()
+        rig.host.result = HostStart.Started
+        rig.calls.clear()
+        rig.controller.onAppForeground()
+        runCurrent()
+        assertTrue("host.ensure" in rig.calls.list)
+        assertEquals("broadcast.start:seq=${before.seq}", rig.calls.list.last())
+        assertNull(rig.active().advertisingError)
+        assertEquals(before.sessionId, rig.broadcaster.started.last().sessionId)
+    }
 }
