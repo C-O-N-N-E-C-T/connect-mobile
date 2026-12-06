@@ -72,6 +72,9 @@ class BleSosBroadcaster(
         data class Enabled(val gen: Int, val enabled: Boolean, val status: BleStatus) : Cmd
         data class Stopped(val gen: Int) : Cmd
         data class TimerFired(val kind: TimerKind, val token: Int) : Cmd
+
+        /** R8: durdurulan setin onAdvertisingSetStopped'ı süresinde gelmedi. */
+        data class StopUnconfirmed(val gen: Int) : Cmd
     }
 
     private enum class TimerKind { HEARTBEAT, PHASE, RETRY, WATCHDOG }
@@ -133,6 +136,7 @@ class BleSosBroadcaster(
 
     private var session: Session? = null
     private var pendingStop: PendingStop? = null
+    private var stopConfirmJob: Job? = null
     private var generation = 0
     private var epochSeq = 0
     private var tokenSeq = 0
@@ -204,6 +208,7 @@ class BleSosBroadcaster(
                 is Cmd.Enabled -> onEnabled(cmd.gen, cmd.enabled, cmd.status)
                 is Cmd.Stopped -> onSetStopped(cmd.gen)
                 is Cmd.TimerFired -> onTimer(cmd.kind, cmd.token)
+                is Cmd.StopUnconfirmed -> pendingStop?.takeIf { it.gen == cmd.gen }?.let { stopped(it, confirmed = false) }
             }
         } catch (e: CancellationException) {
             // R2: yalnızca aktörün KENDİ kapsamı iptal edildiyse yukarı atılır (ensureActive atar); başka bir
@@ -335,12 +340,48 @@ class BleSosBroadcaster(
         val el = now()
         log.debug("AC01 broadcaster.stop=$el")
         broadcastLog.stop(s.current.sessionId, s.current.seq)
+        // R8: önceki bir durdurmanın onayı hâlâ bekleniyorsa şimdi yazılır (her stop'un bir `stopped` kaydı olur).
+        pendingStop?.let { stopped(it, confirmed = false) }
+        val wasStarting = s.set is SetState.Starting
         val gen = endSession(s)
-        if (gen != null) {
-            pendingStop = PendingStop(gen, s.current.sessionId)
-        } else {
-            log.debug("AC01 stopped=$el")
-            broadcastLog.stopped(s.current.sessionId)
+        val stop = PendingStop(gen ?: 0, s.current.sessionId)
+        when {
+            // Set yoktu: hemen.
+            gen == null -> stopped(stop, confirmed = true)
+            // R8: başlatılırken durdurulan set için AOSP'nin hiçbir geri çağrı vermediği düşünülür [doğrulanmadı];
+            // ona güvenilmez: istek yapıldı, yayında hiç olmadı → hemen yazılır (geç başarı yine durdurulur).
+            wasStarting -> stopped(stop, confirmed = true)
+            // Yayındaki set: onAdvertisingSetStopped ya da en geç STOP_CONFIRM_MS sonra.
+            else -> {
+                pendingStop = stop
+                armStopConfirm(gen)
+            }
+        }
+    }
+
+    /** R8: `stopped` JSONL kaydı ve `AC01 stopped` satırı; her stop yolunda tam bir kez. */
+    private fun stopped(stop: PendingStop, confirmed: Boolean) {
+        if (pendingStop == stop) {
+            pendingStop = null
+            stopConfirmJob?.cancel()
+            stopConfirmJob = null
+        }
+        if (!confirmed) log.debug("sos broadcast stop gen=${stop.gen} not confirmed by callback")
+        log.debug("AC01 stopped=${now()}")
+        broadcastLog.stopped(stop.sid)
+    }
+
+    /** Oturumdan bağımsız sınırlı bekleme (endSession tüm oturum zamanlayıcılarını iptal eder). */
+    private fun armStopConfirm(gen: Int) {
+        stopConfirmJob?.cancel()
+        val due = now() + STOP_CONFIRM_MS
+        stopConfirmJob = scope.launch {
+            while (true) {
+                val left = due - now()
+                if (left <= 0) break
+                delay(minOf(left, TICK_MS))
+            }
+            commands.trySend(Cmd.StopUnconfirmed(gen))
         }
     }
 
@@ -536,9 +577,7 @@ class BleSosBroadcaster(
     private fun onSetStopped(gen: Int) {
         val stop = pendingStop
         if (stop != null && stop.gen == gen) {
-            pendingStop = null
-            log.debug("AC01 stopped=${now()}")
-            broadcastLog.stopped(stop.sid)
+            stopped(stop, confirmed = true)
             return
         }
         val s = session ?: return
@@ -820,6 +859,9 @@ class BleSosBroadcaster(
         const val TICK_MS = 10_000L
         const val OP_TIMEOUT_MS = 5_000L
         const val INPUTS_TIMEOUT_MS = 1_000L
+
+        /** R8: durdurulan Live setin onAdvertisingSetStopped'ı en çok bu kadar beklenir (AC-01 durdurma ≤ 5 sn). */
+        const val STOP_CONFIRM_MS = 2_000L
 
         /** R7: bu kadar süre yayında kalan setin kaybında merdiven baştan (5 sn) başlar. */
         const val LADDER_RESET_LIVE_MS = 60_000L

@@ -37,6 +37,13 @@ class FakeBleAdvertiser : BleAdvertiserPort {
     val startFailures = ArrayDeque<BleFailure?>()
     var setDataFailure: BleFailure? = null
 
+    /**
+     * R11: AOSP benzeri durdurma. true ise başarıyla başlamış bir kuşağın stop()'u onStopped geri çağrısını hemen
+     * üretir; başlarken (geri çağrı gelmeden) durdurulan kuşak için hiçbir geri çağrı gelmez (R8).
+     */
+    var stopCallsBack = false
+    private val liveGens = mutableSetOf<Int>()
+
     /** Evre değişimi adımlarının eşzamanlı sonucu (R4/R11: Android'in IAE'si vb.). */
     var setEnabledFailure: BleFailure? = null
     var setParamsFailure: BleFailure? = null
@@ -69,11 +76,14 @@ class FakeBleAdvertiser : BleAdvertiserPort {
     override fun stop(generation: Int): BleFailure? {
         calls += "stop:$generation"
         stops += generation
+        if (stopCallsBack && liveGens.remove(generation)) callbacks?.onStopped(generation)
         return null
     }
 
-    fun completeStart(gen: Int = lastGen, status: BleStatus = BleStatus.SUCCESS, tx: Int = 1) =
+    fun completeStart(gen: Int = lastGen, status: BleStatus = BleStatus.SUCCESS, tx: Int = 1) {
+        if (status == BleStatus.SUCCESS) liveGens += gen
         callbacks!!.onStarted(gen, status, tx)
+    }
 
     fun completeData(gen: Int = lastGen, status: BleStatus = BleStatus.SUCCESS) = callbacks!!.onDataSet(gen, status)
     fun completeEnabled(enabled: Boolean, gen: Int = lastGen, status: BleStatus = BleStatus.SUCCESS) =

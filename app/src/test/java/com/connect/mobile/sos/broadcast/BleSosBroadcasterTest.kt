@@ -1144,4 +1144,84 @@ class BleSosBroadcasterTest {
         runCurrent()
         assertEquals(5_000L, dropAndWait(rig, liveMs = BleSosBroadcaster.LADDER_RESET_LIVE_MS))
     }
+
+    // ---- review R8: her stop yolunda `stopped` -----------------------------------------------------------
+
+    private fun BRig.stoppedCount() = log.named("stopped").size
+    private fun BRig.ac01StoppedCount() = logs.count { it.startsWith("AC01 stopped=") }
+
+    @Test fun stopDuringStartLogsStoppedAtOnceWithoutCallback() = runTest {
+        val rig = started(complete = false)
+        rig.radio.stopCallsBack = true
+        rig.broadcaster.stop()
+        runCurrent()
+        assertEquals(listOf(rig.radio.lastGen), rig.radio.stops)
+        assertEquals(listOf("stop sid=${rig.active.sessionId} seq=0", "stopped sid=${rig.active.sessionId}"), rig.log.events.takeLast(2))
+        assertEquals(1, rig.ac01StoppedCount())
+        advance(BleSosBroadcaster.STOP_CONFIRM_MS * 3)
+        assertEquals(1, rig.stoppedCount())
+    }
+
+    @Test fun stopOfLiveSetWithoutCallbackLogsStoppedAfterBoundedWait() = runTest {
+        val rig = started()
+        rig.broadcaster.stop()
+        runCurrent()
+        assertEquals(0, rig.stoppedCount())
+        advance(BleSosBroadcaster.STOP_CONFIRM_MS - 1)
+        assertEquals(0, rig.stoppedCount())
+        advance(1)
+        assertEquals(1, rig.stoppedCount())
+        assertEquals(1, rig.ac01StoppedCount())
+        assertTrue(rig.logs.any { it.contains("not confirmed by callback") })
+        // Geç gelen geri çağrı ikinci bir kayıt yazmaz.
+        rig.radio.completeStopped()
+        runCurrent()
+        assertEquals(1, rig.stoppedCount())
+    }
+
+    @Test fun stopCallbackBeforeTheBoundLogsOnceAndCancelsTheWait() = runTest {
+        val rig = started()
+        rig.radio.stopCallsBack = true
+        rig.broadcaster.stop()
+        runCurrent()
+        assertEquals(1, rig.stoppedCount())
+        advance(BleSosBroadcaster.STOP_CONFIRM_MS * 3)
+        assertEquals(1, rig.stoppedCount())
+        assertFalse(rig.logs.any { it.contains("not confirmed by callback") })
+    }
+
+    @Test fun stopDuringPhaseChangeLogsStoppedOnce() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(tenMin)
+        rig.radio.completeEnabled(false)
+        runCurrent()
+        rig.broadcaster.stop()
+        runCurrent()
+        advance(BleSosBroadcaster.STOP_CONFIRM_MS)
+        assertEquals(1, rig.stoppedCount())
+        rig.radio.completeParams()
+        rig.radio.completeStopped()
+        runCurrent()
+        assertEquals(1, rig.stoppedCount())
+    }
+
+    @Test fun everyStopGetsItsOwnStoppedRecordEvenWhenTheyOverlap() = runTest {
+        val rig = started()
+        val first = rig.active
+        rig.broadcaster.stop()
+        runCurrent()
+        val second = first.copy(sessionId = first.sessionId + 1, startedAtEpochMs = first.startedAtEpochMs + 60_000L)
+        rig.controller.active = second
+        rig.broadcaster.start(second)
+        runCurrent()
+        rig.radio.completeStart()
+        runCurrent()
+        rig.broadcaster.stop()
+        runCurrent()
+        // Önceki onay beklenirken gelen ikinci stop öncekini hemen yazar.
+        assertEquals(listOf("stopped sid=${first.sessionId}"), rig.log.named("stopped"))
+        advance(BleSosBroadcaster.STOP_CONFIRM_MS)
+        assertEquals(listOf("stopped sid=${first.sessionId}", "stopped sid=${second.sessionId}"), rig.log.named("stopped"))
+    }
 }
