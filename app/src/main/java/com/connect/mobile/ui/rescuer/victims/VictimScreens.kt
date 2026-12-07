@@ -109,9 +109,11 @@ fun VictimsRoute(
             )
             val detail by detailViewModel.state.collectAsStateWithLifecycle()
             val noteSaveFailed by detailViewModel.noteSaveFailed.collectAsStateWithLifecycle()
+            val noteSaving by detailViewModel.noteSaving.collectAsStateWithLifecycle()
             VictimDetailScreen(
                 state = detail,
                 noteSaveFailed = noteSaveFailed,
+                noteSaving = noteSaving,
                 onAddNote = detailViewModel::addNote,
                 onBack = { selected = null },
             )
@@ -200,6 +202,7 @@ fun VictimDetailScreen(
     state: VictimDetailUi,
     noteSaveFailed: Boolean,
     onAddNote: (String, () -> Unit) -> Boolean,
+    noteSaving: Boolean = false,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -252,7 +255,12 @@ fun VictimDetailScreen(
                         CardFacts(state.card)
                     }
                     HealthCard(state.health)
-                    NotesCard(notes = state.notes, saveFailed = noteSaveFailed, onAddNote = onAddNote)
+                    NotesCard(
+                        notes = state.notes,
+                        saveFailed = noteSaveFailed,
+                        saving = noteSaving,
+                        onAddNote = onAddNote,
+                    )
                 }
             }
         }
@@ -374,7 +382,12 @@ private fun HealthCard(health: HealthInfo) {
 }
 
 @Composable
-private fun NotesCard(notes: List<FieldNote>, saveFailed: Boolean, onAddNote: (String, () -> Unit) -> Boolean) {
+private fun NotesCard(
+    notes: List<FieldNote>,
+    saveFailed: Boolean,
+    saving: Boolean,
+    onAddNote: (String, () -> Unit) -> Boolean,
+) {
     var draft by rememberSaveable { mutableStateOf("") }
     var invalid by rememberSaveable { mutableStateOf(false) }
     ConnectCard {
@@ -410,6 +423,8 @@ private fun NotesCard(notes: List<FieldNote>, saveFailed: Boolean, onAddNote: (S
         if (saveFailed) ErrorBanner(text = stringResource(R.string.victims_note_save_failed))
         PrimaryAction(
             text = stringResource(R.string.victims_note_add),
+            // Kayıt sürerken pasif: hızlı çift dokunuş aynı notu iki kez göndermez.
+            enabled = !saving,
             onClick = {
                 // Taslak yalnızca yazma başarılı olduğunda temizlenir; başarısızsa metin korunur.
                 val accepted = onAddNote(draft) { draft = "" }
@@ -493,9 +508,10 @@ private fun chronicRes(condition: ChronicCondition): Int = when (condition) {
 
 /** Birincil eylem: dolu lacivert (afetzede modu rengi), beyaz yazı, en az 48dp. */
 @Composable
-private fun PrimaryAction(text: String, onClick: () -> Unit) {
+private fun PrimaryAction(text: String, onClick: () -> Unit, enabled: Boolean = true) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         colors = ButtonDefaults.buttonColors(containerColor = ConnectPalette.Primary, contentColor = ConnectPalette.White),
     ) {

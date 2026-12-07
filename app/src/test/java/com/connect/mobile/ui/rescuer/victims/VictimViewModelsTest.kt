@@ -203,6 +203,20 @@ class VictimViewModelsTest {
         assertTrue(vm.noteSaveFailed.value)
     }
 
+    @Test fun doubleTapWhileSavingWritesTheNoteOnlyOnce() = runTest {
+        setUpMain()
+        val repo = FakeVictimRepository()
+        val vm = VictimDetailViewModel(sessionId = 9L, repository = repo, nowMs = { 0L }, ticks = flowOf(0L))
+        var savedCount = 0
+        assertTrue(vm.addNote("tek not") { savedCount++ })
+        // Yazma bitmeden ikinci dokunuş: ikinci kayıt başlatılmamalı.
+        assertTrue(vm.addNote("tek not") { savedCount++ })
+        runCurrent()
+        assertEquals(listOf(9L to "tek not"), repo.added)
+        assertEquals(1, savedCount)
+        assertFalse(vm.noteSaving.value)
+    }
+
     @Test fun blankOrOversizedNoteIsRejectedAndNothingIsWritten() = runTest {
         setUpMain()
         val repo = FakeVictimRepository()

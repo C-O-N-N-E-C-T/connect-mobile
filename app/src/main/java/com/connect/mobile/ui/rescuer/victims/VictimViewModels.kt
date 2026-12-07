@@ -145,6 +145,11 @@ class VictimDetailViewModel(
     /** Son not kaydı başarısız olduysa true; ekran taslağı korur ve hata gösterir. */
     val noteSaveFailed: StateFlow<Boolean> = _noteSaveFailed.asStateFlow()
 
+    private val _noteSaving = MutableStateFlow(false)
+
+    /** Bir not yazılırken true; ekran "Not ekle" düğmesini bu sürece pasif yapar (çift kayıt olmasın). */
+    val noteSaving: StateFlow<Boolean> = _noteSaving.asStateFlow()
+
     /**
      * Notu doğrular ve kaydeder. Geçersizse (boş ya da sınır aşımı) false döner ve hiçbir şey yazılmaz.
      * Geçerliyse yazma tamamlandığında [onSaved] çağrılır (taslağı yalnızca o zaman temizle); yazma başarısızsa
@@ -152,7 +157,10 @@ class VictimDetailViewModel(
      */
     fun addNote(text: String, onSaved: () -> Unit): Boolean {
         val valid = VictimListRules.validNote(text) ?: return false
+        // Önceki yazma bitmeden yeni kayıt başlatılmaz: aynı not iki kez yazılmasın.
+        if (_noteSaving.value) return true
         _noteSaveFailed.value = false
+        _noteSaving.value = true
         viewModelScope.launch {
             try {
                 repository.addFieldNote(sessionId, valid)
@@ -161,6 +169,8 @@ class VictimDetailViewModel(
                 throw e
             } catch (e: Exception) {
                 _noteSaveFailed.value = true
+            } finally {
+                _noteSaving.value = false
             }
         }
         return true
