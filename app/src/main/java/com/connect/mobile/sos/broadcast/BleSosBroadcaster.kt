@@ -44,6 +44,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   eskiyince ya da stop'ta bırakılır. İşlemler arasında (set Live ya da yok) kilit yoktur (D18, Q3 a).
  *   Tek istisna kalp atışı gidiş-dönüşüdür (re-review F1): Heartbeat olayından #4'ün Update(heartbeat=true)'suna
  *   (ve onun işlemine) kadar kilit sürer; Stop'ta, oturum bitince ya da en geç [WAKE_LOCK_MS] sonra bırakılır.
+ * - Q3 takibi (§12.5): kalp atışı ve evre zamanlayıcılarının en erkeni için [wakeAlarm] kurulur (derin Doze'da
+ *   `delay` ilerlemez). Alarm çalınca kilit alınır ve [Cmd.AlarmWake] vadesi gelmiş her zamanlayıcıyı
+ *   TimerFired gibi (aynı belirteçle, çift ateşleme olmadan) ateşler; kilit yine [syncWake] ile bırakılır.
  */
 class BleSosBroadcaster(
     private val scope: CoroutineScope,
@@ -56,6 +59,8 @@ class BleSosBroadcaster(
     private val wallClock: () -> Long,
     private val log: AppLogger,
     private val wakeLock: BroadcastWakeLock,
+    /** Q3 takibi: derin Doze'da kalp atışı/evre zamanlayıcısını uyandıran alarm (testlerde sahte). */
+    private val wakeAlarm: BroadcastWakeAlarm = BroadcastWakeAlarm.NONE,
     private val txPowerLevel: Int = TX_POWER_HIGH_DBM,
     /** Paket kurucu (sid/seq, girdiler, pil, duvar saati → üretici verisi); testler hata ve boyut için değiştirir. */
     private val buildPacket: (SosState.SosActive, PacketInputs, Int, Long) -> ByteArray = { active, inputs, bat, wall ->
@@ -77,6 +82,9 @@ class BleSosBroadcaster(
 
         /** R8: durdurulan setin onAdvertisingSetStopped'ı süresinde gelmedi. */
         data class StopUnconfirmed(val gen: Int) : Cmd
+
+        /** Q3 takibi: uyandırma alarmı çaldı; vadesi gelmiş zamanlayıcılar elapsedRealtime ile yeniden denetlenir. */
+        data object AlarmWake : Cmd
     }
 
     private enum class TimerKind { HEARTBEAT, PHASE, RETRY, WATCHDOG }
@@ -152,6 +160,29 @@ class BleSosBroadcaster(
     private val timerJobs = EnumMap<TimerKind, Job>(TimerKind::class.java)
     private val timerTokens = EnumMap<TimerKind, Int>(TimerKind::class.java)
 
+    /** Kurulu zamanlayıcıların vadesi (elapsedRealtime); yalnızca belirteci olan türler için dolu. */
+    private val timerDue = EnumMap<TimerKind, Long>(TimerKind::class.java)
+
+    /** Q3 takibi: kurulu alarmın zamanı (null = alarm yok). */
+    private var alarmAt: Long? = null
+
+    /**
+     * Q3 takibi: alarm kilidi aldı, [Cmd.AlarmWake] henüz işlenmedi. Bu arada aktör kilidi bırakmaz ([releaseWake]);
+     * yoksa başka bir komutun bitişi alarmın aldığı kilidi düşürüp CPU'yu AlarmWake'ten önce uyutabilirdi.
+     */
+    private val alarmWakePending = AtomicBoolean(false)
+
+    /** Alarm geri çağrısı (Android'de ana iş parçacığı): bayrak, kilit (en çok 10 sn), aktöre dürtme; başka iş yok. */
+    private val onAlarm: () -> Unit = {
+        alarmWakePending.set(true)
+        try {
+            wakeLock.acquire(WAKE_LOCK_MS)
+        } catch (e: Exception) {
+            log.debug("sos broadcast wake lock acquire failed: ${e.javaClass.simpleName}")
+        }
+        commands.trySend(Cmd.AlarmWake)
+    }
+
     /** R1 (b): kilit şu an bizde mi ve hangi işlem için alındı (her yeni işlem süreyi yeniler). */
     private var wakeHeld = false
     private var wakeOp: SetState? = null
@@ -216,6 +247,11 @@ class BleSosBroadcaster(
             it.heartbeatWakeSince = null
             acquireWake()
         }
+        // Q3 takibi: alarmın aldığı kilit artık aktörün; taze bir alışla (en çok 10 sn) sürdürülür.
+        if (cmd == Cmd.AlarmWake) {
+            alarmWakePending.set(false)
+            acquireWake()
+        }
         // R1 (b): komut işlenirken (girdi okuma, pil, paket kurma ve Android çağrısı dahil) CPU uyanık kalsın.
         if (!wakeHeld) acquireWake()
         try {
@@ -231,6 +267,7 @@ class BleSosBroadcaster(
                 is Cmd.Stopped -> onSetStopped(cmd.gen)
                 is Cmd.TimerFired -> onTimer(cmd.kind, cmd.token)
                 is Cmd.StopUnconfirmed -> pendingStop?.takeIf { it.gen == cmd.gen }?.let { stopped(it, confirmed = false) }
+                Cmd.AlarmWake -> onAlarmWake()
             }
         } catch (e: CancellationException) {
             // R2: yalnızca aktörün KENDİ kapsamı iptal edildiyse yukarı atılır (ensureActive atar); başka bir
@@ -241,6 +278,8 @@ class BleSosBroadcaster(
             // Bir komutun beklenmeyen hatası aktörü durdurmaz.
             log.debug("sos broadcast command failed: ${e.javaClass.simpleName}")
         } finally {
+            // Alarm Android çağrısı kilit bırakılmadan önce yapılır.
+            syncAlarm()
             syncWake()
         }
     }
@@ -294,6 +333,8 @@ class BleSosBroadcaster(
 
     private fun releaseWake() {
         if (!wakeHeld) return
+        // Q3 takibi: alarm kilidi aldı ve AlarmWake kuyrukta; onu işleyen komut bırakır.
+        if (alarmWakePending.get()) return
         wakeHeld = false
         try {
             wakeLock.release()
@@ -437,6 +478,8 @@ class BleSosBroadcaster(
         }
         s.receiver = null
         session = null
+        // Q3 takibi: biten (ya da yerini yeni SOS'a bırakan) oturumun alarmı kalmaz.
+        syncAlarm()
         val gen = genOf(s.set) ?: return null
         radio.stop(gen)
         s.set = SetState.None
@@ -737,6 +780,7 @@ class BleSosBroadcaster(
         if (timerTokens[kind] != token) return
         timerTokens.remove(kind)
         timerJobs.remove(kind)
+        timerDue.remove(kind)
         val s = session ?: return
         when (kind) {
             TimerKind.HEARTBEAT -> {
@@ -780,11 +824,14 @@ class BleSosBroadcaster(
      * elapsedRealtime'ı en çok [TICK_MS] arayla okuyan döngü (Q3 a): CPU uykudayken `delay` ilerlemeyebilir;
      * döngü ilk uyanışta gecikmeyi fark eder. Zamanlayıcı beklerken WakeLock yok (D18); yalnızca bir işlemin
      * geri çağrısı beklenirken (bekçi dahil) ve kalp atışı gidiş-dönüşünde (F1) R1 (b) kilidi tutulur.
+     * Q3 takibi: kalp atışı ve evre için [syncAlarm] ayrıca bir allow-while-idle alarmı kurar; hangisi önce
+     * uyanırsa o ateşler (belirteç ikincisini atar).
      */
     private fun arm(kind: TimerKind, dueElapsedMs: Long) {
         cancel(kind)
         val token = ++tokenSeq
         timerTokens[kind] = token
+        timerDue[kind] = dueElapsedMs
         timerJobs[kind] = scope.launch {
             while (true) {
                 val left = dueElapsedMs - now()
@@ -798,6 +845,45 @@ class BleSosBroadcaster(
     private fun cancel(kind: TimerKind) {
         timerJobs.remove(kind)?.cancel()
         timerTokens.remove(kind)
+        timerDue.remove(kind)
+    }
+
+    // ---- Q3 takibi: allow-while-idle alarmı (§12.5) ------------------------------------------------
+
+    /**
+     * Alarm yalnızca kalp atışı ve evre zamanlayıcılarının en erken vadesine kurulur (yeniden deneme merdiveni,
+     * işlem bekçisi ve durdurma onayı için değil). İkisi de yoksa (oturum bitti) iptal edilir. Vade değişmediyse
+     * Android çağrılmaz. 30 sn'lik bozuk kalp atışı da kurulur; Android sıklığı kendisi kısar (§12.5).
+     */
+    private fun syncAlarm() {
+        val want = if (session == null) null else listOfNotNull(timerDue[TimerKind.HEARTBEAT], timerDue[TimerKind.PHASE]).minOrNull()
+        if (want == alarmAt) return
+        alarmAt = want
+        try {
+            if (want == null) wakeAlarm.cancel() else wakeAlarm.schedule(want, onAlarm)
+        } catch (e: Exception) {
+            log.debug("sos broadcast alarm ${if (want == null) "cancel" else "schedule"} failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Alarm çaldı: vadesi gelmiş her zamanlayıcı (vade sırasıyla) TimerFired gibi, güncel belirteciyle ateşlenir;
+     * sayaç işi iptal edilir. Sayaç sonra yetişse ya da TimerFired'ı zaten kuyruğa koymuş olsa bile belirteç artık
+     * geçersizdir, çift ateşleme olmaz. Ardından [syncAlarm] sonraki vadeye yeniden kurar.
+     */
+    private fun onAlarmWake() {
+        val el = now()
+        val at = alarmAt
+        alarmAt = null
+        if (at != null) log.debug("sos broadcast alarm wake late=${el - at}ms") else log.debug("sos broadcast alarm wake stale")
+        val due = timerDue.entries.filter { it.value <= el }.sortedBy { it.value }.map { it.key }
+        for (kind in due) {
+            // Önceki ateşleme bu türü yeniden kurmuş ya da iptal etmiş olabilir: yeniden denetlenir.
+            val token = timerTokens[kind] ?: continue
+            if ((timerDue[kind] ?: continue) > el) continue
+            timerJobs[kind]?.cancel()
+            onTimer(kind, token)
+        }
     }
 
     // ---- girdiler ---------------------------------------------------------------------------------

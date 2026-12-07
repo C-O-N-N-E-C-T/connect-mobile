@@ -189,6 +189,48 @@ class FakeBroadcastWakeLock(private val now: () -> Long) : BroadcastWakeLock {
     }
 }
 
+/**
+ * Q3 takibi: allow-while-idle alarmı sahtesi. Sanal zamanla kendiliğinden ÇALMAZ; test [fire] ile Android'in
+ * teslimini (ana iş parçacığında onReceive) taklit eder. Android gibi tek alarm: [schedule] öncekinin yerini alır.
+ */
+class FakeBroadcastWakeAlarm : BroadcastWakeAlarm {
+    /** Her schedule çağrısının zamanı (sırayla). */
+    val schedules = mutableListOf<Long>()
+    var cancels = 0
+
+    /** Bekleyen alarmın zamanı (null = yok). */
+    var pending: Long? = null
+        private set
+    private var onWake: (() -> Unit)? = null
+
+    /** Son kurulan alarmın geri çağrısı (iptalden sonra da: geç gelen yayını taklit etmek için). */
+    private var lastOnWake: (() -> Unit)? = null
+
+    override fun schedule(atElapsedMs: Long, onWake: () -> Unit) {
+        schedules += atElapsedMs
+        pending = atElapsedMs
+        this.onWake = onWake
+        lastOnWake = onWake
+    }
+
+    override fun cancel() {
+        cancels++
+        pending = null
+        onWake = null
+    }
+
+    /** Bekleyen alarm teslim edilir (tüketilir). */
+    fun fire() {
+        val cb = onWake ?: error("no pending alarm")
+        pending = null
+        onWake = null
+        cb()
+    }
+
+    /** İptal ile yarışan teslim: iptal edilmiş alarmın onReceive'i yine de çalışır. */
+    fun fireStale() = lastOnWake!!.invoke()
+}
+
 /** Yayın günlüğü kaydı: olay adı + ilkel argümanlar. */
 class RecordingBroadcastLog : BroadcastLog {
     val events = mutableListOf<String>()
@@ -277,6 +319,7 @@ class BRig(
     val logs = mutableListOf<String>()
     val controller = EchoController(active)
     val wake = FakeBroadcastWakeLock { scope.testScheduler.currentTime }
+    val alarm = FakeBroadcastWakeAlarm()
     val broadcaster = BleSosBroadcaster(
         scope = scope.backgroundScope,
         radio = radio,
@@ -288,6 +331,7 @@ class BRig(
         wallClock = { wall },
         log = AppLogger { logs += it },
         wakeLock = wake,
+        wakeAlarm = alarm,
         buildPacket = buildPacket ?: { a, i, b, w -> PacketBuilder.build(a, i, b, w).manufacturerData },
     )
 

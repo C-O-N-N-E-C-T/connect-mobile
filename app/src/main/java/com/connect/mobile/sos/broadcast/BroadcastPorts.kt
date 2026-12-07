@@ -131,3 +131,27 @@ interface BroadcastWakeLock {
         }
     }
 }
+
+/**
+ * OSP-88 Q3 takibi (kullanıcı, 2026-12-07; tasarım §12.5): derin Doze'da `delay` tabanlı zamanlayıcılar CPU
+ * uyanana kadar ilerlemez. Bu kapı kalp atışı ve evre zamanlayıcılarının en erkeni için bir uyandırma ister
+ * (Android'de kesin olmayan `setAndAllowWhileIdle(ELAPSED_REALTIME_WAKEUP)`, izin gerektirmez). Aynı anda en
+ * çok bir alarm bekler: [schedule] öncekinin yerini alır. Alarm çalınca [schedule]'a verilen `onWake` herhangi
+ * bir iş parçacığından (Android'de ana iş parçacığı) çağrılır ve kısa sürmelidir. Hiçbir yöntem istisna
+ * atmamalıdır (yine de yayıncı yakalar).
+ */
+interface BroadcastWakeAlarm {
+    /** [atElapsedMs] (elapsedRealtime) için tek alarmı kurar ya da yerini alır. */
+    fun schedule(atElapsedMs: Long, onWake: () -> Unit)
+
+    /** Bekleyen alarmı ve (varsa) alıcı kaydını kaldırır; alarm yoksa etkisizdir. */
+    fun cancel()
+
+    companion object {
+        /** Alarmsız (yalnızca alarmın konu olmadığı testler için). */
+        val NONE = object : BroadcastWakeAlarm {
+            override fun schedule(atElapsedMs: Long, onWake: () -> Unit) = Unit
+            override fun cancel() = Unit
+        }
+    }
+}

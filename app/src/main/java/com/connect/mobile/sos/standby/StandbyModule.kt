@@ -13,6 +13,7 @@ import com.connect.mobile.sos.broadcast.JsonlBroadcastLogWriter
 import com.connect.mobile.sos.broadcast.PacketInputsSource
 import com.connect.mobile.sos.broadcast.system.AndroidBatteryReader
 import com.connect.mobile.sos.broadcast.system.AndroidBleAdvertiser
+import com.connect.mobile.sos.broadcast.system.AndroidBroadcastWakeAlarm
 import com.connect.mobile.sos.broadcast.system.AndroidBroadcastWakeLock
 import com.connect.mobile.sos.broadcast.system.AndroidBluetoothStateSource
 import com.connect.mobile.sos.standby.system.AndroidCountdownWakeLock
@@ -75,6 +76,8 @@ object StandbyModule {
             log = log,
             // Review R1 (b): yalnızca tek bir yayın işlemi sürerken, en çok 10 sn'lik alışlarla.
             wakeLock = AndroidBroadcastWakeLock(appContext),
+            // Q3 takibi (§12.5): kalp atışı/evre için kesin olmayan allow-while-idle alarmı; izin ve manifest yok.
+            wakeAlarm = AndroidBroadcastWakeAlarm(appContext, log),
         )
         val controller = StandbySosController(
             // Tek yazar: aktör ve zamanlayıcı aynı tek iş parçacıklı görünümde sırayla çalışır (§3.3).
