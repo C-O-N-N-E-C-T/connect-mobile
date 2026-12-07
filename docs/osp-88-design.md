@@ -215,6 +215,11 @@ sos/standby/StandbyModule.kt          wiring: builds the broadcaster, passes it 
     operation re-acquires it (timeout renewed, ≤ 10 s per acquire; the op watchdog is 5 s). It is released when the
     set is Live with nothing pending, or there is no set (success, failure, watchdog, stale callback, BT off, stop).
     One rule in a `finally` of the command handler, so no exit path can leak it (R1 b).
+  - Heartbeat hop (re-review F1): when `onTimer(HEARTBEAT)` sends `SosEvent.Heartbeat`, the broadcaster renews its
+    lock and keeps it while it waits for the controller's `Update(heartbeat = true)`, even with no operation in
+    flight. The wait ends on that update (whose own operation is then covered by the rule above), on `Stop`, or
+    when the session ends. If no update comes, the timed acquire (10 s) lets Android drop the lock; the next
+    command sees that `WAKE_LOCK_MS` has passed, clears the wait, treats the lock as released and acquires again.
 - **I/O.**
   - The log writer runs on `Dispatchers.IO.limitedParallelism(1)`, fed by its own `Channel(capacity = 256,
     onBufferOverflow = DROP_OLDEST)`. The actor never waits for disk.
@@ -771,11 +776,19 @@ enforces this (§7.1).
   lock. `ControllerBroadcasterIntegrationTest` checks the lock state right after expiry (both held) and after
   on-air (both released); continuity in between holds by construction (the controller releases only on the
   broadcaster's result event).
+- **Heartbeat round trip (re-review F1).** The heartbeat is a round trip: the broadcaster's tick sends
+  `SosEvent.Heartbeat`, the controller reduces, persists the new seq (DataStore) and calls `heartbeatUpdate()`, and
+  the broadcaster handles that `Update`. The broadcaster lock covers the whole hop: it is renewed at the tick
+  (≤ 10 s) and kept until the `Update(heartbeat = true)` arrives and its operation ends, or `Stop` / the end of
+  the session. If the update never comes, the lock expires by itself after 10 s and the next command clears the
+  wait and takes its own lock (no leak, no stale "held" state). So the K5 heartbeat retry point (the only retry
+  point after ladder exhaustion) is not delayed by a CPU suspend during the persist.
 - **Limits (R1).** After a failed first attempt both locks are released (never held between operations), and the
   5 s / 15 s / 60 s ladder timer does not wake the CPU, so a retry on a locked phone can be late until the next
   CPU wake (§9, Q3). `ManualSos` from Countdown (screen on, user present) and a SosActive restore after process
   death have no lock on the controller → broadcaster hop; the broadcaster's own lock starts when it handles
-  `Start`.
+  `Start`. The BT-ON receiver → `trySend` → actor hop has no lock either (a very small window; the lock starts
+  when the actor handles the radio command). The heartbeat hop is covered (see above).
 - **Stop path.** `StopSos` (hold-to-stop, [87D C3]; `ImOk` only acts in Countdown) → reducer → persist →
   `broadcaster.stop()` → `stopAdvertisingSet(cb)` → `onAdvertisingSetStopped`.
 - **Logcat markers** (tag `CONNECT`, debug only, D19):
@@ -1023,7 +1036,7 @@ Test doubles live in `app/src/test/java/com/connect/mobile/sos/broadcast/Broadca
 | `BroadcastPurityTest` | `sos/broadcast/` (excluding `system/`) has no `android.*`/`androidx.*` imports; allowed app imports: `sos.`, `protocol.`, `readiness.RadioState`, `auth.grant.MonotonicClock`, `util.AppLogger` |
 | Unchanged and still passing | `SosReducerTest`, `SosRestoreTest`, `StandbySosControllerTest` (uses `FakeBroadcaster`), `SosControllerContractTest`, `AdvertisementBudgetTest`, all readiness tests |
 | Review fixes (§12.4) in `BleSosBroadcasterTest` | R2: `cancellationFromInputsIsAnInputFailureAndActorSurvives`, `nestedTimeoutInsideInputsIsAnInputFailureAndActorSurvives`, `buildExceptionAtStartReportsErrorKeepsHeartbeatAndRecovers`; R3: `buildFailureWhileLiveKeepsOldBytesAndIsNotPermanent`, `buildFailureIsClearedByTheNextSuccessfulDataOp`; R4: `oversizedPacketIsPermanentDataTooLargeWithoutAndroidCall`, `packetOfExactly31BytesIsSentToAndroid`, `illegalArgumentFrom{Start,ParamsDuringPhaseChange,SetData}…Transient`; R5: `illegalStateWhileRadioOnIsTransientNotBluetoothOff`, `unknownRadioReadAtStartStillAttempts`, `radioNotOnWhileReadIsUnknownWaitsForOn`; R6: `firstTransientErrorAfterLongPermissionRunStartsTheLadderAt5s`; R7: `setDroppedRightAfterEachStartEscalatesTheLadder`, `setLostAfterAMinuteOnAirRestartsTheLadder`; R8: `stopDuringStartLogsStoppedAtOnceWithoutCallback`, `stopOfLiveSetWithoutCallbackLogsStoppedAfterBoundedWait`, `stopCallbackBeforeTheBoundLogsOnceAndCancelsTheWait`, `stopDuringPhaseChangeLogsStoppedOnce`, `everyStopGetsItsOwnStoppedRecordEvenWhenTheyOverlap`; R12: `profileUpdateRacingTheHeartbeatIsNotLabelledAsHeartbeat`, `profileUpdateWhileOffAirIsNotARetryPoint`; R11: `stopDuringEachPhaseChangeStepStopsTheSameSetAndIgnoresLateCallbacks`, `watchdogFiresInEveryOpState`, `phaseTimerDuringStartIsAppliedAfterSuccess`, `phaseTimerDuringDataOpRunsAfterTheDataOp`, `phaseChangeAlwaysKeepsHighTxPower`, `syncFailureOfDisableTearsDownAndFollowsLadder`, `btOffDuringPhaseChangeThenOnRecreatesWithCurrentPhase`, `ensureWithDifferentSeq…`, `lowBatteryLatchHoldsBetween31And35Percent`, `lowBatteryLatchIsNotCarriedAcrossARestore` |
-| `BroadcastWakeLockTest` (R1 b) | held while a start, each phase-change step, a data update, a retry or a recovery start is in flight, and while inputs are read; released on success, sync failure, callback failure, watchdog, stop, stale callback and BT off; every acquire ≤ 10 s and no hold interval > 10 s; a throwing lock never stops broadcasting |
+| `BroadcastWakeLockTest` (R1 b) | held while a start, each phase-change step, a data update, a retry or a recovery start is in flight, and while inputs are read; released on success, sync failure, callback failure, watchdog, stop, stale callback and BT off; held from the heartbeat tick to its `Update` and that update's op (F1), released on stop / a new session while waiting, and after 10 s with no update the next command acquires again; every acquire ≤ 10 s and no hold interval > 10 s (the fake lock expires like Android's timed lock); a throwing lock never stops broadcasting |
 | `LegacyAdvertisementTest` (R11, R4) | every phase: legacy, non-connectable, non-scannable, no TX field, `TX_POWER_HIGH`; data: 0xFFFF only, no name, no TX power; the real packet is 24 bytes; 31-byte boundary |
 | `system/BleAdvertiserRulesTest` (R11) | preflight order and every Q5 / permission branch; SDK exception mapping; generation table pruning at 16 and same-callback removal |
 | `ControllerBroadcasterIntegrationTest` (R11.4) | real `StandbySosController` + real `BleSosBroadcaster` wired like `StandbyModule`: countdown expiry goes on air with no instant without a wake lock (R1); the countdown lock is released on failure too; heartbeat round trip (persisted seq, in-place data, `hb` label); Q2 (c) + R9 BT toggle while the host is down; host start while off air; `StopSos` |
@@ -1337,6 +1350,11 @@ Checkpoints (commands run in `connect-mobile/`):
     asynchronous broadcaster operation: session start and recovery starts, each step of the K1 phase change, data
     updates and every retry attempt. It is released when the operation completes, fails, is superseded or stale,
     or on stop, and is never held between operations (§3.3).
+  - **Re-review F1 (user, 2026-12-07) — approved.** The one exception to "never between operations" is the
+    heartbeat round trip: the broadcaster lock is renewed at the heartbeat tick and kept until the controller's
+    `Update(heartbeat = true)` and its operation end, or `Stop` / end of session, at most 10 s per acquire; with no
+    update it expires by itself and the next command clears the wait (§3.3, §4.8). The BT-ON receiver hop stays
+    unlocked (not approved).
 - **R2 (Medium).** The actor never dies: a `CancellationException` is rethrown only when the actor's own scope is
   no longer active (otherwise it is a command or input failure, fail closed). The packet build catches every
   `Exception`. The heartbeat is armed before the build. A failed build reports `AdvertisingFailed(INTERNAL_ERROR)`

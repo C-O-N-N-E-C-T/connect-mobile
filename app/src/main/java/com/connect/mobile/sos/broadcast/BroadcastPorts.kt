@@ -111,8 +111,9 @@ fun interface PacketInputsSource {
 /**
  * OSP-88 review R1 (b): yayıncının çok adımlı ya da eşzamansız bir işlemi (oturum başlangıcı, kurtarma
  * başlatması, K1 evre değişimi, veri güncellemesi, her yeniden deneme) sürerken CPU uykuya dalmasın diye süreli
- * kilit (Android'de PARTIAL_WAKE_LOCK, referans sayımsız). İşlemler arasında asla tutulmaz; SosActive boyunca
- * kilit yoktur (D18). Her alış en çok [MAX_TIMEOUT_MS] sürer; yeniden almak süreyi yeniler. Hiçbir yöntem
+ * kilit (Android'de PARTIAL_WAKE_LOCK, referans sayımsız). İşlemler arasında tutulmaz (tek istisna: kalp atışı
+ * olayından #4'ün güncellemesine kadarki gidiş-dönüş, re-review F1); SosActive boyunca kilit yoktur (D18). Her
+ * alış en çok [MAX_TIMEOUT_MS] sürer; yeniden almak süreyi yeniler. Hiçbir yöntem
  * yayıncıyı durduracak istisna atmamalıdır (yine de yayıncı yakalar).
  */
 interface BroadcastWakeLock {

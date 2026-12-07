@@ -22,6 +22,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class BroadcastWakeLockTest {
     private val tenMin = IntervalPolicy.FIRST_PHASE_MS
+    private val hb = BleSosBroadcaster.HEARTBEAT_MS
 
     private fun TestScope.advance(ms: Long) {
         advanceTimeBy(ms)
@@ -36,6 +37,12 @@ class BroadcastWakeLockTest {
             runCurrent()
         }
         return rig
+    }
+
+    /** #4 kalp atışına aynı seq ile yanıt verir (F1 beklemesini kapatır, işlem başlatmaz). */
+    private fun TestScope.ackHeartbeat(rig: BRig) {
+        rig.broadcaster.heartbeatUpdate(rig.controller.active)
+        runCurrent()
     }
 
     private fun TestScope.update(rig: BRig, a: SosState.SosActive) {
@@ -121,6 +128,8 @@ class BroadcastWakeLockTest {
         val rig = started()
         rig.controller.echoHeartbeat = false
         advance(tenMin)
+        // F1: aynı andaki kalp atışının gidiş-dönüşü kapanır (aynı seq: işlem yok); yalnızca evre zinciri kalır.
+        ackHeartbeat(rig)
         assertTrue(rig.wake.held)
         // Her adım kilidi yeniden alır (süre yenilenir): kapat → parametre → aç.
         var acquired = rig.wake.timeouts.size
@@ -209,6 +218,129 @@ class BroadcastWakeLockTest {
         runCurrent()
         assertFalse(rig.wake.held)
         assertEquals(2, rig.controller.count(SosEvent.AdvertisingStarted))
+        rig.assertBounded()
+    }
+
+    // ---- re-review F1: kalp atışı gidiş-dönüşü (tik → #4 kalıcı yazar → Update(heartbeat=true)) ----------
+
+    @Test fun heldFromHeartbeatTickToItsUpdateAndReleasedAfterItsOp() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(hb - 1)
+        assertFalse(rig.wake.held)
+        val acquired = rig.wake.timeouts.size
+        advance(1)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+        // Set Live, işlem yok; yine de #4'ün yanıtı beklenirken kilit tutulur (tikte yenilenir).
+        assertTrue(rig.wake.held)
+        assertTrue(rig.wake.timeouts.size > acquired)
+        // #4 kalıcı yazarken (sanal 2 sn) kilit sürer.
+        advance(2_000L)
+        assertTrue(rig.wake.held)
+        rig.controller.active = rig.active.copy(seq = 1)
+        rig.broadcaster.heartbeatUpdate(rig.controller.active)
+        runCurrent()
+        assertEquals(1, rig.radio.dataSets.size)
+        assertTrue(rig.wake.held)
+        rig.radio.completeData()
+        runCurrent()
+        assertFalse(rig.wake.held)
+        assertTrue(rig.log.events.any { it.startsWith("update ") && it.contains("hb=true") })
+        assertEquals(0, rig.wake.releasesAfterExpiry)
+        rig.assertBounded()
+    }
+
+    @Test fun heartbeatRoundTripWithTheControllerKeepsTheLockUntilTheDataOpEnds() = runTest {
+        val rig = started()
+        advance(hb)
+        // EchoController tikte seq + 1 ile yanıt verir: veri işlemi başladı, kilit hiç düşmedi.
+        assertEquals(1, rig.radio.dataSets.size)
+        assertTrue(rig.wake.held)
+        rig.radio.completeData()
+        runCurrent()
+        assertFalse(rig.wake.held)
+        rig.assertBounded()
+    }
+
+    @Test fun heartbeatWaitReleasedOnStop() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(hb)
+        assertTrue(rig.wake.held)
+        val releases = rig.wake.releases
+        rig.broadcaster.stop()
+        runCurrent()
+        assertFalse(rig.wake.held)
+        assertTrue(rig.wake.releases > releases)
+        // Geç gelen kalp atışı güncellemesi (durdurulmuş) kilidi yeniden tutmaz.
+        rig.broadcaster.heartbeatUpdate(rig.active.copy(seq = 1))
+        runCurrent()
+        assertFalse(rig.wake.held)
+        assertEquals(0, rig.wake.releasesAfterExpiry)
+        rig.assertBounded()
+    }
+
+    @Test fun heartbeatWaitClearedWhenANewSosEndsTheSession() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(hb)
+        assertTrue(rig.wake.held)
+        // Arada stop olmadan yeni SOS (farklı başlangıç zamanı): endSession beklemeyi siler.
+        val next = SosState.SosActive(sessionId = 0x1234L, seq = 0, startedAtEpochMs = rig.active.startedAtEpochMs + 1)
+        rig.broadcaster.start(next)
+        runCurrent()
+        assertTrue(rig.wake.held)
+        rig.radio.completeStart()
+        runCurrent()
+        assertFalse(rig.wake.held)
+        rig.assertBounded()
+    }
+
+    @Test fun heartbeatWaitWithoutUpdateExpiresAndTheNextCommandAcquiresAgain() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(hb)
+        assertTrue(rig.wake.held)
+        // #4 hiç yanıt vermez: Android kilidi 10 sn sonra kendiliğinden bırakır (sızıntı yok).
+        advance(BleSosBroadcaster.WAKE_LOCK_MS - 1)
+        assertTrue(rig.wake.held)
+        advance(1)
+        assertFalse(rig.wake.held)
+        val acquired = rig.wake.timeouts.size
+        val releases = rig.wake.releases
+        // İşlem başlatmayan bir komut: bekleme temizlenir ve kilit bırakılmış sayılır, komut kendi kilidini
+        // yeniden alır ve sonunda bırakır.
+        rig.bt.emit(RadioState.ON) // set Live: ON hiçbir işlem başlatmaz
+        runCurrent()
+        assertEquals(acquired + 1, rig.wake.timeouts.size)
+        assertEquals(releases + 2, rig.wake.releases)
+        assertEquals(1, rig.wake.releasesAfterExpiry)
+        assertFalse(rig.wake.held)
+        // Bekleme bitti: sonraki işlem normal kuralla tutulur ve bırakılır.
+        update(rig, rig.active.copy(seq = 1))
+        assertTrue(rig.wake.held)
+        rig.radio.completeData()
+        runCurrent()
+        assertFalse(rig.wake.held)
+        rig.assertBounded()
+    }
+
+    @Test fun lateHeartbeatUpdateAfterExpiryIsHandledWithAFreshLock() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        advance(hb)
+        advance(BleSosBroadcaster.WAKE_LOCK_MS + 5_000L)
+        assertFalse(rig.wake.held)
+        val acquired = rig.wake.timeouts.size
+        rig.controller.active = rig.active.copy(seq = 1)
+        rig.broadcaster.heartbeatUpdate(rig.controller.active)
+        runCurrent()
+        // Giriş alışı + veri işlemi alışı; işlem süresince kilit gerçekten tutulur.
+        assertEquals(acquired + 2, rig.wake.timeouts.size)
+        assertTrue(rig.wake.held)
+        rig.radio.completeData()
+        runCurrent()
+        assertFalse(rig.wake.held)
         rig.assertBounded()
     }
 

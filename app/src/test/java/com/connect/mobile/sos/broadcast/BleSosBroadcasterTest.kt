@@ -1030,6 +1030,9 @@ class BleSosBroadcasterTest {
         val gen = rig.radio.lastGen
         rig.radio.setParamsFailure = BleFailure.IllegalArgument
         advance(tenMin)
+        // F1: aynı andaki kalp atışının gidiş-dönüşü kapanır (aynı seq: işlem yok); kilit yalnızca zincir için kalır.
+        rig.broadcaster.heartbeatUpdate(rig.controller.active)
+        runCurrent()
         rig.radio.completeEnabled(false)
         runCurrent()
         assertEquals(AdvertisingError.INTERNAL_ERROR, rig.controller.failures().last())

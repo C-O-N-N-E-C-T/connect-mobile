@@ -42,6 +42,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Review R1 (b): bir komut işlenirken ve bir Android işlemi (start, veri, evre değişiminin üç adımı)
  *   geri çağrısını beklerken [wakeLock] tutulur (her alış en çok 10 sn); işlem bitince, başarısız olunca,
  *   eskiyince ya da stop'ta bırakılır. İşlemler arasında (set Live ya da yok) kilit yoktur (D18, Q3 a).
+ *   Tek istisna kalp atışı gidiş-dönüşüdür (re-review F1): Heartbeat olayından #4'ün Update(heartbeat=true)'suna
+ *   (ve onun işlemine) kadar kilit sürer; Stop'ta, oturum bitince ya da en geç [WAKE_LOCK_MS] sonra bırakılır.
  */
 class BleSosBroadcaster(
     private val scope: CoroutineScope,
@@ -126,6 +128,13 @@ class BleSosBroadcaster(
 
         /** R3: son paket kurulamadı (kalıcı hata değil); sonraki başarılı yayın işlemi AdvertisingStarted gönderir. */
         var buildFailed = false
+
+        /**
+         * Re-review F1: Heartbeat olayı #4'e gönderildi, Update(heartbeat=true) bekleniyor (elapsedRealtime; o anda
+         * kilit yenilendi). Doluyken işlem olmasa da kilit tutulur; Update, Stop, oturum sonu ya da [WAKE_LOCK_MS]
+         * sonra (Android kilidi zaten kendiliğinden bırakmıştır) temizlenir.
+         */
+        var heartbeatWakeSince: Long? = null
     }
 
     private data class PendingStop(val gen: Int, val sid: Long)
@@ -199,6 +208,14 @@ class BleSosBroadcaster(
     }
 
     private suspend fun handle(cmd: Cmd) {
+        // F1: süresi dolmuş kalp atışı beklemesi bırakılır (Android kilidi kendiliğinden bırakmıştır; wakeHeld
+        // true kalsaydı bu komut kendi kilidini almazdı).
+        dropExpiredHeartbeatWake()
+        // F1: kalp atışının Update'i geldi; bekleme biter, bu komut taze bir kilitle işlenir.
+        if (cmd is Cmd.Update && cmd.heartbeat) session?.takeIf { it.heartbeatWakeSince != null }?.let {
+            it.heartbeatWakeSince = null
+            acquireWake()
+        }
         // R1 (b): komut işlenirken (girdi okuma, pil, paket kurma ve Android çağrısı dahil) CPU uyanık kalsın.
         if (!wakeHeld) acquireWake()
         try {
@@ -233,17 +250,36 @@ class BleSosBroadcaster(
     /**
      * Tek kural: bir Android işlemi geri çağrısını bekliyorsa (Starting ya da Op) kilit tutulur, yoksa
      * bırakılır. Her yeni işlem kilidi yeniden alır (süre yenilenir, en çok 10 sn; işlem bekçisi 5 sn).
+     * F1: işlem yokken de kalp atışının Update'i bekleniyorsa ([Session.heartbeatWakeSince]) kilit tutulur.
      */
     private fun syncWake() {
-        val set = session?.set
+        dropExpiredHeartbeatWake()
+        val s = session
+        val set = s?.set
         if (set !is SetState.Starting && set !is SetState.Op) {
             wakeOp = null
-            releaseWake()
+            if (s?.heartbeatWakeSince == null) releaseWake()
             return
         }
         if (set !== wakeOp) {
             wakeOp = set
             acquireWake()
+        }
+    }
+
+    /**
+     * F1: kalp atışı beklemesi [WAKE_LOCK_MS]'yi aştıysa temizlenir; işlem de yoksa kilit bırakılmış sayılır
+     * (Android'de süre dolmuştur; release zararsızdır) ki sonraki komut kendi kilidini yeniden alsın.
+     */
+    private fun dropExpiredHeartbeatWake() {
+        val s = session ?: return
+        val since = s.heartbeatWakeSince ?: return
+        if (now() - since < WAKE_LOCK_MS) return
+        s.heartbeatWakeSince = null
+        log.debug("sos broadcast heartbeat update not seen within ${WAKE_LOCK_MS}ms")
+        if (s.set !is SetState.Starting && s.set !is SetState.Op) {
+            wakeOp = null
+            releaseWake()
         }
     }
 
@@ -707,6 +743,10 @@ class BleSosBroadcaster(
                 val fired = now()
                 s.heartbeatFired = s.heartbeatDue to fired
                 log.debug("sos heartbeat late=${fired - s.heartbeatDue}ms")
+                // F1: #4'ün yeni seq'i kalıcı yazıp Update(heartbeat=true) göndermesi kilitle sürsün; kilit şimdi
+                // yenilenir (en çok 10 sn), böylece süre bu andan sayılır (bir işlem kilidi daha eski olabilir).
+                s.heartbeatWakeSince = fired
+                acquireWake()
                 sink(SosEvent.Heartbeat)
                 // Olay kaybolsa ya da yok sayılsa da tempo sürsün.
                 s.heartbeatDue = fired + HEARTBEAT_MS
@@ -739,7 +779,7 @@ class BleSosBroadcaster(
     /**
      * elapsedRealtime'ı en çok [TICK_MS] arayla okuyan döngü (Q3 a): CPU uykudayken `delay` ilerlemeyebilir;
      * döngü ilk uyanışta gecikmeyi fark eder. Zamanlayıcı beklerken WakeLock yok (D18); yalnızca bir işlemin
-     * geri çağrısı beklenirken (bekçi dahil) R1 (b) kilidi tutulur.
+     * geri çağrısı beklenirken (bekçi dahil) ve kalp atışı gidiş-dönüşünde (F1) R1 (b) kilidi tutulur.
      */
     private fun arm(kind: TimerKind, dueElapsedMs: Long) {
         cancel(kind)

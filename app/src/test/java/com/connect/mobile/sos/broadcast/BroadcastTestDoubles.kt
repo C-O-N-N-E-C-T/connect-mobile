@@ -151,27 +151,40 @@ class FakeInputs(var inputs: PacketInputs = PacketInputs.NO_PROFILE) : PacketInp
 
 /**
  * R1 (b) kilidi sahtesi: her alışın süresini ve tutma aralıklarını (sanal saatle) kaydeder. Referans sayımsız:
- * yeniden almak yeni bir aralık başlatır (Android'de süre yenilenir).
+ * yeniden almak yeni bir aralık başlatır (Android'de süre yenilenir). Android gibi süreli: alıştan
+ * `timeoutMs` sonra kilit kendiliğinden bırakılmış sayılır ([held] false olur; re-review F1).
  */
 class FakeBroadcastWakeLock(private val now: () -> Long) : BroadcastWakeLock {
-    var held = false
+    /** Android'in gördüğü durum: alındı, bırakılmadı ve süresi dolmadı. */
+    val held: Boolean get() = acquired && now() < until
     val timeouts = mutableListOf<Long>()
     var releases = 0
 
-    /** Bir alıştan sonraki alışa ya da bırakmaya kadar geçen en uzun süre. */
+    /** Süresi kendiliğinden dolmuş bir kilide yapılan release sayısı (Android'de zararsız). */
+    var releasesAfterExpiry = 0
+
+    /** Bir alıştan sonraki alışa, bırakmaya ya da süre dolumuna kadar geçen en uzun (gerçek) tutma süresi. */
     var longestHoldMs = 0L
+    private var acquired = false
     private var since = 0L
+    private var until = 0L
+
+    private fun closeInterval() {
+        if (acquired) longestHoldMs = maxOf(longestHoldMs, minOf(now(), until) - since)
+    }
 
     override fun acquire(timeoutMs: Long) {
-        if (held) longestHoldMs = maxOf(longestHoldMs, now() - since)
+        closeInterval()
         timeouts += timeoutMs
-        held = true
+        acquired = true
         since = now()
+        until = since + timeoutMs
     }
 
     override fun release() {
-        if (held) longestHoldMs = maxOf(longestHoldMs, now() - since)
-        held = false
+        closeInterval()
+        if (acquired && now() >= until) releasesAfterExpiry++
+        acquired = false
         releases++
     }
 }
