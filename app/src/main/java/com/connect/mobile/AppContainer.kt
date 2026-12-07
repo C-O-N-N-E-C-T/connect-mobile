@@ -217,6 +217,14 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
     // OSP-108: mod kalıcı değil; her açılışta mod seçimi (SOS aktifse Afetzede).
     fun newAppModeViewModel() = AppModeViewModel(sosState = sosController.state)
 
+    // OSP-93 (#11): kurtarıcı afetzede listesi ve detayı (yerel Room verisi; ağ gerekmez).
+    fun newVictimListViewModel() = com.connect.mobile.ui.rescuer.victims.VictimListViewModel(repository = victimRepository)
+
+    fun newVictimDetailViewModel(sessionId: Long) = com.connect.mobile.ui.rescuer.victims.VictimDetailViewModel(
+        sessionId = sessionId,
+        repository = victimRepository,
+    )
+
 
     fun newRescuerAuthViewModel() = RescuerAuthViewModel(
         login = LoginUseCase(

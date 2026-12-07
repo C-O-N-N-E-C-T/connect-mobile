@@ -21,6 +21,7 @@ import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.theme.ConnectTheme
 import com.connect.mobile.ui.victim.VictimRoute
 import com.connect.mobile.victim.profile.VictimProfileViewModel
+import com.connect.mobile.ui.rescuer.victims.DebugVictimSeedButton
 
 /** OSP-73: BiometricPrompt yalnızca FragmentActivity üzerinde çalışır (ComponentActivity'nin alt sınıfı). */
 class MainActivity : FragmentActivity() {
@@ -71,7 +72,25 @@ class MainActivity : FragmentActivity() {
                         }
                     },
                     // OSP-73 kilidi (BiometricGate) RescuerAuthRoute içinde aynen çalışır; Afetzede modu kilitlenmez.
-                    rescuer = { onChangeMode -> RescuerAuthRoute(viewModel, onChangeMode) },
+                    rescuer = { onChangeMode ->
+                        RescuerAuthRoute(
+                            viewModel = viewModel,
+                            onChangeMode = onChangeMode,
+                            // OSP-93: bulunan afetzedeler listesi; ViewModel'ler yalnızca bu dalda oluşur.
+                            victims = { modifier, onBack ->
+                                val listViewModel: com.connect.mobile.ui.rescuer.victims.VictimListViewModel = viewModel(
+                                    factory = viewModelFactory { initializer { container.newVictimListViewModel() } },
+                                )
+                                com.connect.mobile.ui.rescuer.victims.VictimsRoute(
+                                    listViewModel = listViewModel,
+                                    newDetailViewModel = { id -> container.newVictimDetailViewModel(id) },
+                                    onBack = onBack,
+                                    modifier = modifier,
+                                    debugActions = { DebugVictimSeedButton(container.victimRepository) },
+                                )
+                            },
+                        )
+                    },
                 )
             }
         }

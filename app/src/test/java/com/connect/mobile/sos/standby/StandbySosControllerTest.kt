@@ -58,9 +58,11 @@ class StandbySosControllerTest {
         runCurrent()
         assertEquals(listOf(triggeredAt + d), rig.broadcaster.startedAt)
         assertTrue(rig.logs.any { it.startsWith("AC01 expire=") })
-        // Sıra: yaz → (yayınla) → uyarıyı kaldır → yayına başla (aynı aktör turu).
-        val tail = rig.calls.list.takeLast(4)
-        assertEquals(listOf("write:SOS_ACTIVE:seq=0", "wake.release", "alert.cancel", "broadcast.start:seq=0"), tail)
+        // Sıra: yaz → (yayınla) → uyarıyı kaldır → yayına başla (aynı aktör turu). OSP-88 R1 (a): WakeLock
+        // bu turda bırakılmaz; yayıncının ilk sonucunu bekler.
+        val tail = rig.calls.list.takeLast(3)
+        assertEquals(listOf("write:SOS_ACTIVE:seq=0", "alert.cancel", "broadcast.start:seq=0"), tail)
+        assertTrue(rig.wakeLock.held)
     }
 
     @Test fun countdownLengthIsReadFromSettingAtTrigger() = runTest {
@@ -88,8 +90,77 @@ class StandbySosControllerTest {
         advanceTimeBy(d)
         runCurrent()
         assertTrue(rig.controller.state.value is SosState.SosActive)
+        // R1 (a): süre dolunca kilit ilk yayın sonucuna kadar kalır, sonra SosActive boyunca kilit yok (D18).
+        assertTrue(rig.wakeLock.held)
+        step(rig, SosEvent.AdvertisingStarted)
         assertFalse(rig.wakeLock.held)
         assertEquals(4, rig.wakeLock.timeouts.size)
+    }
+
+    // ---- OSP-88 review R1 (a): süre dolunca WakeLock yayın sonucuna kadar ---------------------------------
+
+    private fun TestScope.expiredRig(): Rig {
+        val rig = countdownRig()
+        advanceTimeBy(d)
+        runCurrent()
+        assertTrue(rig.controller.state.value is SosState.SosActive)
+        assertTrue(rig.wakeLock.held)
+        return rig
+    }
+
+    @Test fun expiryKeepsWakeLockUntilAdvertisingStarted() = runTest {
+        val rig = expiredRig()
+        rig.calls.clear()
+        // Başka olaylar (kalp atışı, profil) kilidi bırakmaz; daha uzun kilit de alınmaz.
+        step(rig, SosEvent.Heartbeat)
+        assertTrue(rig.wakeLock.held)
+        step(rig, SosEvent.AdvertisingStarted)
+        assertFalse(rig.wakeLock.held)
+        assertEquals(1, rig.calls.list.count { it == "wake.release" })
+        assertEquals(listOf(d + 15_000L), rig.wakeLock.timeouts)
+        assertTrue(rig.logs.contains("sos countdown wake lock released: broadcast result"))
+        // Sonraki sonuçlar yeniden bırakmaya çalışmaz.
+        step(rig, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF))
+        assertEquals(1, rig.calls.list.count { it == "wake.release" })
+    }
+
+    @Test fun expiryKeepsWakeLockUntilAdvertisingFailed() = runTest {
+        val rig = expiredRig()
+        step(rig, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF))
+        assertFalse(rig.wakeLock.held)
+    }
+
+    @Test fun needHelpAlsoKeepsWakeLockUntilBroadcastResult() = runTest {
+        val rig = countdownRig()
+        step(rig, SosEvent.NeedHelp)
+        assertTrue(rig.controller.state.value is SosState.SosActive)
+        assertTrue(rig.wakeLock.held)
+        step(rig, SosEvent.AdvertisingStarted)
+        assertFalse(rig.wakeLock.held)
+    }
+
+    @Test fun stopSosBeforeBroadcastResultReleasesWakeLock() = runTest {
+        val rig = expiredRig()
+        step(rig, SosEvent.StopSos)
+        assertEquals(SosState.Standby, rig.controller.state.value)
+        assertFalse(rig.wakeLock.held)
+        assertTrue(rig.logs.contains("sos countdown wake lock released: left SosActive"))
+    }
+
+    @Test fun manualSosFromCountdownStillReleasesAtOnce() = runTest {
+        val rig = countdownRig()
+        step(rig, SosEvent.ManualSos)
+        assertTrue(rig.controller.state.value is SosState.SosActive)
+        assertFalse(rig.wakeLock.held)
+    }
+
+    @Test fun newCountdownAfterStopArmsFreshLock() = runTest {
+        val rig = expiredRig()
+        step(rig, SosEvent.StopSos)
+        step(rig, SosEvent.Trigger(TriggerSource.SHAKE))
+        assertTrue(rig.wakeLock.held)
+        step(rig, SosEvent.ImOk)
+        assertFalse(rig.wakeLock.held)
     }
 
     @Test fun restoredCountdownWakeLockCoversRemainingTime() = runTest {
@@ -425,5 +496,115 @@ class StandbySosControllerTest {
         runCurrent()
         assertEquals(SosState.Standby, late.controller.state.value)
         assertFalse("host.stop" in late.calls.list)
+    }
+
+    // ---- OSP-88 Q2 (c) -----------------------------------------------------------------------------------
+
+    private fun Rig.active() = controller.state.value as SosState.SosActive
+
+    /** Servis yokken #9'un "yayın başladı" bildirimi D8'in PERMISSION_MISSING'ini gizlemez. */
+    @Test fun permissionMissingSurvivesAdvertisingStartedWhileHostIsDown() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        assertFalse(rig.host.isRunning())
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        step(rig, SosEvent.AdvertisingStarted)
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        // Servis çalışırken aynı bildirim hatayı siler.
+        rig.host.running = true
+        step(rig, SosEvent.AdvertisingStarted)
+        assertNull(rig.active().advertisingError)
+    }
+
+    /** Servis başlayınca PERMISSION_MISSING kalkar ve AYNI sessionId/seq ile BroadcastStart istenir. */
+    @Test fun hostStartedEnsuresBroadcastWithSameSessionAndSeq() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        step(rig, SosEvent.Heartbeat)
+        val before = rig.active()
+        val writes = rig.store.writes.size
+        rig.calls.clear()
+        rig.host.running = true
+        rig.controller.onHostStarted()
+        runCurrent()
+        assertEquals(listOf("broadcast.start:seq=${before.seq}"), rig.calls.list)
+        val ensured = rig.broadcaster.started.last()
+        assertEquals(before.sessionId, ensured.sessionId)
+        assertEquals(before.seq, ensured.seq)
+        assertEquals(before.startedAtEpochMs, ensured.startedAtEpochMs)
+        assertNull(ensured.advertisingError)
+        assertEquals(before.copy(advertisingError = null), rig.active())
+        assertEquals(writes, rig.store.writes.size)
+    }
+
+    /** Hemen denenen yayın da başarısız olursa #9 hatayı yeniden bildirir; durum yine hatayı gösterir. */
+    @Test fun failureOfEnsuredBroadcastIsShownAgain() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        rig.host.running = true
+        rig.controller.onHostStarted()
+        runCurrent()
+        assertNull(rig.active().advertisingError)
+        step(rig, SosEvent.AdvertisingFailed(AdvertisingError.PERMISSION_MISSING))
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        val sid = rig.active().sessionId
+        step(rig, SosEvent.AdvertisingStarted)
+        assertNull(rig.active().advertisingError)
+        assertEquals(sid, rig.active().sessionId)
+    }
+
+    /** Ön plana gelişte çalışan servis bulunursa da aynı "yayında olduğundan emin ol" istenir. */
+    @Test fun runningHostFoundOnForegroundAlsoEnsuresBroadcast() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        val before = rig.active()
+        rig.host.result = HostStart.Started
+        rig.calls.clear()
+        rig.controller.onAppForeground()
+        runCurrent()
+        assertTrue("host.ensure" in rig.calls.list)
+        assertEquals("broadcast.start:seq=${before.seq}", rig.calls.list.last())
+        assertNull(rig.active().advertisingError)
+        assertEquals(before.sessionId, rig.broadcaster.started.last().sessionId)
+    }
+
+    /** OSP-88 R12: kalp atışının güncellemesi yayıncıya ayrı yoldan gider; profil güncellemesi gitmez. */
+    @Test fun heartbeatUpdateIsRoutedSeparatelyFromProfileUpdate() = runTest {
+        val rig = Rig(this)
+        step(rig, SosEvent.ManualSos)
+        step(rig, SosEvent.ProfileChanged)
+        step(rig, SosEvent.Heartbeat)
+        assertEquals(listOf(2), rig.broadcaster.heartbeatSeqs)
+        assertEquals(listOf("broadcast.update:seq=1", "broadcast.update:seq=2"), rig.calls.list.filter { it.startsWith("broadcast.update") })
+    }
+
+    /**
+     * Review R9: servis yokken BT kapanıp açılsa da PERMISSION_MISSING ekranda kalır; servis başlayınca kalkar ve
+     * AYNI sessionId/seq ile BroadcastStart istenir (Q2 c).
+     */
+    @Test fun permissionMissingSurvivesBluetoothToggleWhileHostIsDown() = runTest {
+        val rig = Rig(this)
+        rig.host.result = HostStart.NotAllowed("ForegroundServiceStartNotAllowedException")
+        step(rig, SosEvent.ManualSos)
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        step(rig, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF))
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        step(rig, SosEvent.AdvertisingStarted)
+        assertEquals(AdvertisingError.PERMISSION_MISSING, rig.active().advertisingError)
+        val before = rig.active()
+        rig.calls.clear()
+        rig.host.running = true
+        rig.controller.onHostStarted()
+        runCurrent()
+        assertNull(rig.active().advertisingError)
+        assertEquals(listOf("broadcast.start:seq=${before.seq}"), rig.calls.list)
+        assertEquals(before.copy(advertisingError = null), rig.broadcaster.started.last())
+        // Servis çalışırken BT hatası yine gösterilir.
+        step(rig, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF))
+        assertEquals(AdvertisingError.BLUETOOTH_OFF, rig.active().advertisingError)
     }
 }
