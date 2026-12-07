@@ -433,7 +433,8 @@ step). Duration 0 means no timeout. The builder values come from the pure `Legac
      awake. The only exceptions are the countdown lock until the first broadcast result and the broadcaster's
      ≤ 10 s lock while one Android operation is in flight (§3.3, R1); the heartbeat ticker itself never holds one.
    - The ticker fires at the first CPU wake after the due time. The BLE controller keeps advertising the frozen
-     packet while the CPU sleeps (seen in step 7: the set stayed on air through 30 min of forced deep idle).
+     packet while the CPU sleeps **[verify]** (stack-level evidence in step 7: the same set, no error record
+     through 30 min of forced deep idle; the radio was not scanned, K8).
    - Lateness is measured in §7.2 step 7 (`late` field). The fallback options are Q3.
    - **Q3 follow-up (user, 2026-12-07; §12.5).** Step 7 measured `late` up to 412 s, so the broadcaster now also
      sets one inexact `AlarmManager.setAndAllowWhileIdle(ELAPSED_REALTIME_WAKEUP)` alarm at
@@ -1128,7 +1129,7 @@ Log file: `adb shell run-as com.connect.mobile cat files/broadcast_log.jsonl`.
      the phone is awake. Not "on time": the alarm is inexact even outside Doze. The 10-min phase change can be
      minutes late when it queues behind a heartbeat alarm. Record per beat: JSONL `update` `late`, logcat
      `sos broadcast alarm wake late=…ms` (proves the runtime receiver gets the alarm) and `sos heartbeat late=…`,
-     and `adb shell dumpsys alarm | grep -A3 ALARM_WAKE` (one pending `ELAPSED_WAKEUP` alarm of the app while
+     and `adb shell dumpsys alarm | grep -B2 -A6 ALARM_WAKE` (one pending `ELAPSED_WAKEUP` alarm of the app while
      SOS is active, none after stop).
    - Optional with a second phone: the beacon stays visible while the screen is off.
 8. **BT off/on (K5):**
@@ -1200,8 +1201,8 @@ Checkpoints (commands run in `connect-mobile/`):
 - **No long wake lock in SosActive (D18).** Only the per-operation broadcaster lock (≤ 10 s, also across the
   heartbeat round trip, re-review F1) and the countdown lock until the first broadcast result exist (§12.4 R1).
   - Heartbeat, phase and retry timers can be late in deep sleep, so battery and duration refresh late.
-  - The beacon itself is believed to continue, because the controller is offloaded (step 7: on air for 30 min of
-    forced deep idle).
+  - The beacon itself is believed to continue, because the controller is offloaded **[verify]** (stack-level
+    evidence in step 7 over 30 min of forced deep idle; radio not scanned, K8).
   - Measured in step 7 (late up to 412 s); Q3 follow-up (§12.5): heartbeat and phase now have an inexact
     allow-while-idle alarm, so their lateness is bounded by Android's per-app limit (about 9 or 15 min in Doze
     **[verify]**), not removed. The retry ladder and the op watchdog have no alarm (a due retry is fired when the
@@ -1430,8 +1431,9 @@ Checkpoints (commands run in `connect-mobile/`):
     `ContextCompat.registerReceiver(…, RECEIVER_NOT_EXPORTED)` on the first `schedule` and unregistered on
     `cancel`; every exception is swallowed and logged. `onReceive` (main thread) only calls `onWake`.
   - `onWake` sets an `alarmWakePending` flag, acquires the existing `BroadcastWakeLock` (≤ 10 s) and sends
-    `Cmd.AlarmWake`. While the flag is set the actor does not release the lock, so a command that ends between
-    `onReceive` and `AlarmWake` cannot let the CPU sleep before the alarm is handled.
+    `Cmd.AlarmWake`. While the flag is set the actor does not release the lock, which narrows the window in which
+    a command that ends between `onReceive` and `AlarmWake` could let the CPU sleep before the alarm is handled
+    (the flag read and the release are not atomic, so a very small residual window remains).
   - Actor: one `syncAlarm()` at the end of every command (before `syncWake()`) and in `endSession`: the alarm is
     the earliest due time of the armed HEARTBEAT and PHASE timers; none (no session) → cancel; Android is called
     only when that time changes. `AlarmWake` takes a fresh lock, logs `sos broadcast alarm wake late=<ms>`, and
@@ -1456,7 +1458,9 @@ Checkpoints (commands run in `connect-mobile/`):
     allow-while-idle alarms of the app (e.g. inside WorkManager) share the quota, and whether apps with the
     battery exemption get a much shorter limit (older AOSP used a short limit for power-save-allowlisted apps).
   - **[unverified]** A PendingIntent broadcast sent by AlarmManager reaches a `RECEIVER_NOT_EXPORTED` runtime
-    receiver (it is sent with the app's own identity). Device check: the `alarm wake late=` logcat line.
+    receiver (it is sent with the app's own identity). Device check: the `alarm wake late=` logcat line. On
+    API 26–32 `ContextCompat` emulates `RECEIVER_NOT_EXPORTED` with a signature permission; the S24+ (API 36)
+    cannot exercise that path **[unverified]**.
 - **Not covered.** The K5 retry ladder (5 s / 15 s / 60 s), the op watchdog and the stop-confirm wait have no
   alarm; they still fire at the next CPU wake (a due retry or watchdog is also fired when an `AlarmWake` arrives).
   After process death a pending alarm may still be delivered, but there is no receiver (runtime-only), so it is
