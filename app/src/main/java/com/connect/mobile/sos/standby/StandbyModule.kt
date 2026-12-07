@@ -49,6 +49,8 @@ object StandbyModule {
         readinessProbe: ReadinessProbe,
         standbyReadiness: StandbyReadiness,
         log: AppLogger,
+        // OSP-91 (K3): paketin kişi sayısı ve rıza verilmiş sağlık alanları (afetzede profili).
+        packetInputs: PacketInputsSource,
     ): StandbySosController {
         val appContext = context.applicationContext
         val store = DataStoreSosStateStore(produceFile = { appContext.preferencesDataStoreFile(DataStoreSosStateStore.FILE_NAME) })
@@ -60,8 +62,8 @@ object StandbyModule {
             radio = AndroidBleAdvertiser(appContext, log),
             btState = AndroidBluetoothStateSource(appContext),
             battery = AndroidBatteryReader(appContext),
-            // K3: OSP-91 birleşene kadar "profil yok" (1 kişi, sağlık 00 00 00).
-            inputs = PacketInputsSource.NO_PROFILE,
+            // K3: afetzede profilinden (OSP-91); her pakette güncel profil okunur.
+            inputs = packetInputs,
             broadcastLog = JsonlBroadcastLog(
                 writer = JsonlBroadcastLogWriter(
                     dir = appContext.filesDir,

@@ -100,6 +100,32 @@ class VictimProfileViewModelTest {
         assertTrue(sos.events.isEmpty())
     }
 
+    /**
+     * OSP-88 yayıncısı her yeni seq için profili o anda depodan okur. Bu yüzden ProfileChanged, depoya yazma
+     * bittikten SONRA gönderilmeli; aksi halde yeni paket eski (ör. geri çekilmiş) veriyle donar.
+     */
+    @Test fun profileChangedIsSentOnlyAfterTheWriteCompletes() = runTest(dispatcher) {
+        val store = FakeProfileStore(VictimProfile(bloodType = BloodType.A_POS, share = ShareSettings(bloodType = true)))
+        val storedAtNotify = mutableListOf<VictimProfile?>()
+        val sos = object : SosController {
+            override val state: StateFlow<SosState> = MutableStateFlow(active)
+            override fun send(event: SosEvent) {
+                storedAtNotify += store.stored
+            }
+        }
+        val vm = VictimProfileViewModel(store, sos)
+        advanceUntilIdle()
+
+        vm.withdrawConsents()
+        advanceUntilIdle()
+        vm.deleteProfile()
+        advanceUntilIdle()
+
+        assertEquals(2, storedAtNotify.size)
+        assertFalse("geri çekme bildirimi geldiğinde rıza depoda kapalı olmalı", storedAtNotify[0]!!.share.anyEnabled)
+        assertNull("silme bildirimi geldiğinde depo boş olmalı", storedAtNotify[1])
+    }
+
     @Test fun withdrawConsentsClearsValuesStoresAndNotifiesDuringSos() = runTest(dispatcher) {
         val store = FakeProfileStore()
         val sos = RecordingSos(active)

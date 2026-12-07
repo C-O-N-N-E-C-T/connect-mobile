@@ -81,26 +81,31 @@ class VictimProfileViewModel(
     fun withdrawConsents() {
         val next = _profile.value.withdrawConsents()
         _profile.value = next
-        persist(next)
-        notifySosIfActive()
+        persistThenNotify { store.write(next) }
     }
 
     /** Profili tamamen sil: yerel kayıt silinir, ekran varsayılana döner. */
     fun deleteProfile() {
         _profile.value = VictimProfile.DEFAULT
-        viewModelScope.launch { store.clear() }
-        notifySosIfActive()
+        persistThenNotify { store.clear() }
     }
 
     private fun update(transform: (VictimProfile) -> VictimProfile) {
         val next = transform(_profile.value)
         _profile.value = next
-        persist(next)
-        notifySosIfActive()
+        persistThenNotify { store.write(next) }
     }
 
-    private fun persist(profile: VictimProfile) {
-        viewModelScope.launch { store.write(profile) }
+    /**
+     * Önce depoya yaz, SONRA SOS kontrolcüsüne bildir. Yayıncı her yeni seq için paketi bir kez kurar ve profili
+     * o anda depodan okur (OSP-88); bildirim yazmadan önce giderse yeni seq'in paketi eski profille donar ve
+     * geri çekilen bir alan bir paket daha yayınlanabilirdi (AC-27).
+     */
+    private fun persistThenNotify(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            write()
+            notifySosIfActive()
+        }
     }
 
     private fun notifySosIfActive() {

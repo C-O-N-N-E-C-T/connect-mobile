@@ -26,6 +26,7 @@ import com.connect.mobile.data.victims.VictimRepository
 import com.connect.mobile.data.device.DeviceIdProvider
 import com.connect.mobile.data.grant.DataStoreGrantAnchorStore
 import com.connect.mobile.victim.profile.DataStoreVictimProfileStore
+import com.connect.mobile.victim.profile.ProfilePacketInputs
 import com.connect.mobile.victim.profile.VictimProfileStore
 import com.connect.mobile.victim.profile.VictimProfileViewModel
 import com.connect.mobile.data.network.HttpClientFactory
@@ -190,7 +191,15 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
 
     // OSP-84: ortak SOS durum makinesi. OSP-87 (#4): gerçek denetleyici (StandbySosController); nöbetçi servis onu barındırır.
     val sosController: SosController by lazy {
-        StandbyModule.createController(appContext, monotonicClock, readinessProbe, standbyReadiness, log)
+        StandbyModule.createController(
+            appContext,
+            monotonicClock,
+            readinessProbe,
+            standbyReadiness,
+            log,
+            // OSP-91: BLE paketi afetzede profilinden beslenir (kişi sayısı, rıza verilmiş sağlık alanları).
+            packetInputs = ProfilePacketInputs(victimProfileStore),
+        )
     }
 
     // OSP-86: hazırlık okuması; OSP-87 servisi de bunu kullanır.
