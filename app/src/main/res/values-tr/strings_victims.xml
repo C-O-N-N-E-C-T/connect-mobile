@@ -33,4 +33,23 @@
     <string name="victims_no_notes">Henüz not yok.</string>
     <string name="victims_deleted">Bu afetzede kaydı artık mevcut değil.</string>
     <string name="victims_debug_seed">DEBUG: örnek afetzede ekle</string>
+    <string name="victims_unspecified">Belirtilmedi</string>
+    <string name="victims_age_0_2">0–2</string>
+    <string name="victims_age_3_12">3–12</string>
+    <string name="victims_age_13_17">13–17</string>
+    <string name="victims_age_18_64">18–64</string>
+    <string name="victims_age_65_plus">65+</string>
+    <string name="victims_gender_female">Kadın</string>
+    <string name="victims_gender_male">Erkek</string>
+    <string name="victims_gender_other">Diğer</string>
+    <string name="victims_allergy_antibiotics">Penisilin / antibiyotik</string>
+    <string name="victims_allergy_nsaid">NSAİİ (ağrı kesiciler)</string>
+    <string name="victims_allergy_latex">Lateks</string>
+    <string name="victims_chronic_diabetes">Diyabet / insülin</string>
+    <string name="victims_chronic_anticoagulant">Kan sulandırıcı kullanımı</string>
+    <string name="victims_chronic_kidney">Böbrek hastalığı / diyaliz</string>
+    <string name="victims_load_error">Afetzedeler yüklenemedi.</string>
+    <string name="victims_retry">Yeniden dene</string>
+    <string name="victims_loading">Yükleniyor…</string>
+    <string name="victims_note_save_failed">Not kaydedilemedi. Metniniz korundu; yeniden deneyin.</string>
 </resources>

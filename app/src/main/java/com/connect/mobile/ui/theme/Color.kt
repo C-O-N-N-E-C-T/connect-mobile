@@ -31,12 +31,6 @@ object ConnectPalette {
     val Border = Color(0xFFCBD5E1)
     val Divider = Color(0xFFE2E8F0)
 
-    /**
-     * Kontrol sınırları (düğme, kutu, artı/eksi, seçim kutusu) için. WCAG 1.4.11 gereği beyaza karşı en az
-     * 3:1; Divider bunu karşılamaz (yaklaşık 1,2:1). Değer Footer ile aynıdır (yaklaşık 4,7:1).
-     */
-    val ControlBorder = Color(0xFF64748B)
-
     /** Bilgilendirme (disclaimer) kutusu. */
     val WarningBackground = Color(0xFFFFFBEB)
     val WarningBorder = Color(0xFFD97706)

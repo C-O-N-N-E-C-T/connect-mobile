@@ -1,15 +1,20 @@
 package com.connect.mobile.ui.rescuer.victims
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.connect.mobile.R
 import com.connect.mobile.data.victims.VictimRepository
 import com.connect.mobile.protocol.AgeGroup
 import com.connect.mobile.protocol.BloodType
 import com.connect.mobile.protocol.HealthInfo
 import com.connect.mobile.protocol.SosPacket
-import com.connect.mobile.ui.common.ConnectSecondaryButton
 import kotlinx.coroutines.launch
 
 /**
@@ -19,10 +24,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun DebugVictimSeedButton(repository: VictimRepository) {
     val scope = rememberCoroutineScope()
-    ConnectSecondaryButton(
-        text = stringResource(R.string.victims_debug_seed),
+    OutlinedButton(
         onClick = { scope.launch { seedSampleVictims(repository) } },
-    )
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) {
+        Text(stringResource(R.string.victims_debug_seed))
+    }
 }
 
 /** Örnek veriyi depoya yazar. Zaman damgaları şimdiye göre ayarlanır; sinyal kaybı için biri 10 dk geride. */

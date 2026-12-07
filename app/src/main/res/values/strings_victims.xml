@@ -33,4 +33,23 @@
     <string name="victims_no_notes">No notes yet.</string>
     <string name="victims_deleted">This victim record is no longer available.</string>
     <string name="victims_debug_seed">DEBUG: add sample victims</string>
+    <string name="victims_unspecified">Not specified</string>
+    <string name="victims_age_0_2">0–2</string>
+    <string name="victims_age_3_12">3–12</string>
+    <string name="victims_age_13_17">13–17</string>
+    <string name="victims_age_18_64">18–64</string>
+    <string name="victims_age_65_plus">65+</string>
+    <string name="victims_gender_female">Female</string>
+    <string name="victims_gender_male">Male</string>
+    <string name="victims_gender_other">Other</string>
+    <string name="victims_allergy_antibiotics">Penicillin / antibiotics</string>
+    <string name="victims_allergy_nsaid">NSAIDs (pain relievers)</string>
+    <string name="victims_allergy_latex">Latex</string>
+    <string name="victims_chronic_diabetes">Diabetes / insulin</string>
+    <string name="victims_chronic_anticoagulant">Blood thinners</string>
+    <string name="victims_chronic_kidney">Kidney disease / dialysis</string>
+    <string name="victims_load_error">Discovered victims could not be loaded.</string>
+    <string name="victims_retry">Try again</string>
+    <string name="victims_loading">Loading…</string>
+    <string name="victims_note_save_failed">The note could not be saved. Your text is kept; try again.</string>
 </resources>

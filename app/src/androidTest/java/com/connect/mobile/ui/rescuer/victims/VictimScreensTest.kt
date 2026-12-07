@@ -82,14 +82,31 @@ class VictimScreensTest {
         composeTestRule.setContent {
             ConnectTheme {
                 VictimDetailScreen(
-                    state = VictimDetailUiState(card = card(9, ActivityState.INCONCLUSIVE), health = HealthInfo(), notes = emptyList()),
-                    onAddNote = { true },
+                    state = VictimDetailUi.Loaded(card = card(9, ActivityState.INCONCLUSIVE), health = HealthInfo(), notes = emptyList()),
+                    noteSaveFailed = false,
+                    onAddNote = { _, _ -> true },
                     onBack = {},
                 )
             }
         }
         composeTestRule.onNodeWithText(text(R.string.victims_unverified)).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.victims_no_consent)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.victims_ble_notice)).assertIsDisplayed()
+    }
+
+    @Test fun loadingAndNotFoundAreDistinctFromLoaded() {
+        composeTestRule.setContent {
+            ConnectTheme {
+                VictimDetailScreen(
+                    state = VictimDetailUi.Loading,
+                    noteSaveFailed = false,
+                    onAddNote = { _, _ -> true },
+                    onBack = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithText(text(R.string.victims_loading)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.victims_deleted)).assertDoesNotExist()
     }
 
     @Test fun blankNoteIsRejectedAndValidNoteIsSubmitted() {
@@ -97,8 +114,17 @@ class VictimScreensTest {
         composeTestRule.setContent {
             ConnectTheme {
                 VictimDetailScreen(
-                    state = VictimDetailUiState(card = card(9, ActivityState.INCONCLUSIVE), health = HealthInfo(), notes = emptyList()),
-                    onAddNote = { submitted += it; it.isNotBlank() },
+                    state = VictimDetailUi.Loaded(card = card(9, ActivityState.INCONCLUSIVE), health = HealthInfo(), notes = emptyList()),
+                    noteSaveFailed = false,
+                    onAddNote = { text, saved ->
+                        submitted += text
+                        if (text.isNotBlank()) {
+                            saved()
+                            true
+                        } else {
+                            false
+                        }
+                    },
                     onBack = {},
                 )
             }
