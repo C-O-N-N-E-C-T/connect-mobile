@@ -696,6 +696,8 @@ class BleSosBroadcasterTest {
         runCurrent()
         assertEquals(eventsBefore, rig.controller.events)
         assertEquals(listOf(gen), rig.radio.stops)
+        // F2: işlem yokken gelen eski geri çağrı kilidi tutmaz.
+        assertFalse(rig.wake.held)
     }
 
     @Test fun lateStartSuccessAfterStopIsStoppedAtOnce() = runTest {
@@ -872,13 +874,17 @@ class BleSosBroadcasterTest {
 
     // ---- review R2: aktör asla ölmez --------------------------------------------------------------------
 
-    /** Aktör hâlâ çalışıyor mu: stop yeni bir radyo çağrısı üretmeli. */
-    private fun TestScope.assertActorAlive(rig: BRig) {
+    /**
+     * Aktör hâlâ çalışıyor mu: stop yeni bir radyo çağrısı üretmeli. Re-review F2: stop'tan sonra yayıncının
+     * kilidi de bırakılmış olmalı (R1 b).
+     */
+    private fun TestScope.assertActorAlive(rig: BRig, log: RecordingBroadcastLog = rig.log) {
         val stopsBefore = rig.radio.stops.size
         rig.broadcaster.stop()
         runCurrent()
-        assertTrue("actor dead", rig.radio.stops.size > stopsBefore || rig.log.named("stopped").isNotEmpty())
-        assertTrue(rig.log.named("stop").isNotEmpty())
+        assertTrue("actor dead", rig.radio.stops.size > stopsBefore || log.named("stopped").isNotEmpty())
+        assertTrue(log.named("stop").isNotEmpty())
+        assertFalse("broadcaster wake lock still held", rig.wake.held)
     }
 
     @Test fun cancellationFromInputsIsAnInputFailureAndActorSurvives() = runTest {
@@ -923,6 +929,8 @@ class BleSosBroadcasterTest {
         rig.broadcaster.start(rig.active)
         runCurrent()
         assertTrue(rig.radio.starts.isEmpty())
+        // F2: kurma hatasında işlem yok; kilit komutun sonunda bırakılır.
+        assertFalse(rig.wake.held)
         assertEquals(listOf(AdvertisingError.INTERNAL_ERROR), rig.controller.failures())
         assertTrue(rig.log.events.contains("error sid=${rig.active.sessionId} seq=0 err=INTERNAL_ERROR op=build"))
         // Kurulamayan paket kalıcı hata değildir; kalp atışı (30 sn) yeni seq ile yeniden kurar ve dener.
@@ -932,6 +940,53 @@ class BleSosBroadcasterTest {
         rig.radio.completeStart()
         runCurrent()
         assertEquals(1, rig.controller.count(SosEvent.AdvertisingStarted))
+        assertActorAlive(rig)
+    }
+
+    @Test fun genericExceptionInHandleKeepsTheActorAndReleasesTheLock() = runTest {
+        val rec = RecordingBroadcastLog()
+        var throwOnce = true
+        val flaky = object : BroadcastLog by rec {
+            override fun start(sid: Long, seq: Int, phase: AdvPhase, bat: Int?) {
+                if (throwOnce) {
+                    throwOnce = false
+                    throw IllegalStateException("log broken")
+                }
+                rec.start(sid, seq, phase, bat)
+            }
+        }
+        val rig = BRig(this, broadcastLog = flaky)
+        rig.broadcaster.start(rig.active)
+        runCurrent()
+        assertTrue(rig.logs.contains("sos broadcast command failed: IllegalStateException"))
+        assertTrue(rig.radio.starts.isEmpty())
+        // F2: komut istisnayla bitti, işlem yok: kilit `finally` içinde bırakıldı.
+        assertFalse(rig.wake.held)
+        assertTrue(rig.wake.releases > 0)
+        assertActorAlive(rig, rec)
+    }
+
+    @Test fun staleGenerationCallbackWhileLiveKeepsTheActorAndNoLock() = runTest {
+        val rig = started()
+        val oldGen = rig.radio.lastGen
+        // Yığın seti düşürür; merdiven 5 sn sonra yeni kuşakla yeniden kurar.
+        rig.radio.completeStopped()
+        runCurrent()
+        advance(RetryPolicy.LADDER_MS[0])
+        rig.radio.completeStart()
+        runCurrent()
+        assertNotEquals(oldGen, rig.radio.lastGen)
+        assertFalse(rig.wake.held)
+        val eventsBefore = rig.controller.events.toList()
+        val releases = rig.wake.releases
+        // Set Live, işlem yok: eski kuşağın geri çağrıları atılır, kilit komut sonunda bırakılır.
+        rig.radio.completeData(oldGen, BleStatus.INTERNAL_ERROR)
+        rig.radio.completeEnabled(false, oldGen)
+        runCurrent()
+        assertEquals(eventsBefore, rig.controller.events)
+        assertFalse(rig.wake.held)
+        assertEquals(releases + 2, rig.wake.releases)
+        assertActorAlive(rig)
     }
 
     // ---- review R3: kurma hatası kalıcı değildir -----------------------------------------------------
@@ -1126,6 +1181,8 @@ class BleSosBroadcasterTest {
             advance(1_000L)
             waited += 1_000L
         }
+        // Re-review F2: yeniden deneme gerçekten oldu (vazgeçilseydi döngü 2 kalp atışında biterdi).
+        assertTrue("no retry within ${2 * hb} ms", rig.radio.starts.size > n)
         rig.radio.completeStart()
         runCurrent()
         return waited
@@ -1135,8 +1192,9 @@ class BleSosBroadcasterTest {
         val rig = started()
         val gaps = List(4) { dropAndWait(rig, liveMs = 1_000L) }
         assertEquals(listOf(5_000L, 15_000L, 60_000L), gaps.take(3))
-        // Sonra yalnızca kalp atışında (5 sn döngüsü yok).
+        // Sonra yalnızca kalp atışında (5 sn döngüsü yok), ama vazgeçmeden: en geç bir kalp atışı (+ bir tik).
         assertTrue("gaps=$gaps", gaps[3] > 60_000L)
+        assertTrue("gaps=$gaps", gaps[3] <= hb + BleSosBroadcaster.TICK_MS)
     }
 
     @Test fun setLostAfterAMinuteOnAirRestartsTheLadder() = runTest {
