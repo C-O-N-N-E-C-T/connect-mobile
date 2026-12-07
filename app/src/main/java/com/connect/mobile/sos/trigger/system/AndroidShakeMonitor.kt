@@ -18,21 +18,29 @@ import com.connect.mobile.sos.trigger.ShakeMonitorPort
 import com.connect.mobile.util.AppLogger
 
 /**
- * OSP-90 (`FR-V-07`): Yapılandırılabilir örnekleme hızına ve ekran-kapalı (Doze) uyandırma
- * desteğine sahip ivmeölçer sarsıntı izleyicisi.
+ * OSP-90 (`FR-V-07`): Pil dostu, yapılandırılabilir örnekleme hızına ve ekran-kapalı (Doze)
+ * uyandırma desteğine sahip ivmeölçer sarsıntı izleyicisi.
  *
- * Ekran kapalı / CPU uyku stratejisi:
- * 1. Önce donanım uyandırmalı (`wakeUp = true`) `TYPE_ACCELEROMETER` sensörünü dener.
- * 2. Donanımda wake-up ivmeölçer yoksa standart `TYPE_ACCELEROMETER`'a düşer ve düşük güçlü
- *    donanım uyandırma tetikleyicisi olan `TYPE_SIGNIFICANT_MOTION` ile eşler; hareket
- *    uyandırması geldiğinde yalnızca [ShakeMonitorConfig.wakeWindowMs] (varsayılan 15 sn) süre
- *    sınırlı `PARTIAL_WAKE_LOCK` alıp FIFO'yu boşaltır ve süre bitiminde tetikleyiciyi yeniden
- *    kurar (süresiz WakeLock asla tutulmaz).
+ * Pil ve ekran-kapalı stratejisi:
+ * - Sürekli wake-up ivmeölçer (`getDefaultSensor(TYPE_ACCELEROMETER, true)`) bilinçli olarak
+ *   **kullanılmaz**; aksi hâlde donanım FIFO'su saniyede 1–2 kez CPU'yu uyandırarak telefonun
+ *   derin uykuya geçmesini engeller.
+ * - Bunun yerine tüm cihazlarda non-wake-up `TYPE_ACCELEROMETER` (uykuda CPU uyandırmadan
+ *   sensör-hub tamponuna yazar) + düşük güçlü donanım uyandırma tetikleyicileri
+ *   (`TYPE_MOTION_DETECT` wake-up + `TYPE_SIGNIFICANT_MOTION`) birlikte kaydedilir.
+ *   `TYPE_MOTION_DETECT` masa üzerindeki sabit bir telefonun sarsılması gibi yerinde hareketlerde
+ *   de işlemciyi uyandırırken, `TYPE_SIGNIFICANT_MOTION` bu sensörü sunmayan cihazlarda yedek
+ *   uyandırma sağlar; telefon hareketsizken ikisi de sıfır CPU uyandırması üretir.
+ * - Herhangi bir uyandırma tetikleyicisi ateşlendiğinde yalnızca [ShakeMonitorConfig.wakeWindowMs]
+ *   (varsayılan 15 sn) süre sınırlı `PARTIAL_WAKE_LOCK` (`connect:shake-eval`) alınır,
+ *   `manager.flush(listener)` ile biriken FIFO örnekleri [ShakeDetector]'a kronolojik olarak
+ *   boşaltılır ve kilit bitmeden 1 sn önce ateşlenen tetikleyici uyanıkken yeniden kurulur.
+ * - **Önemli güvenlik kuralı:** Uyandırma anında "öncesinde hareketsizdi" varsayımı **yapılmaz**;
+ *   [ShakeDetector] yalnızca gerçek gelen sensör örnekleriyle hareketsizlik ön koşulunu doğrular.
  *
  * Eşzamanlılık kuralları:
  * - Yalnızca `SosState.Standby` durumunda başlatılır; diğer durumlarda sensör ve WakeLock bırakılır.
- * - Sensör olayları özel bir arka plan `HandlerThread`'inde işlenir (ana thread yükü sıfırdır).
- * - Tüm `SensorManager` / `PowerManager` IPC çağrıları `lock` dışında yapılır.
+ * - Sensör olayları özel arka plan `HandlerThread`'inde işlenir; tüm IPC çağrıları `lock` dışındadır.
  */
 class AndroidShakeMonitor(
     context: Context,
@@ -51,8 +59,7 @@ class AndroidShakeMonitor(
     private var activeListener: SensorEventListener? = null
     private var activeThread: HandlerThread? = null
     private var activeHandler: Handler? = null
-    private var activeSigMotionSensor: Sensor? = null
-    private var activeTriggerListener: TriggerEventListener? = null
+    private var activeWakeTriggers: List<WakeTriggerBinding> = emptyList()
     private var activeWakeLock: PowerManager.WakeLock? = null
 
     override fun start() {
@@ -66,12 +73,7 @@ class AndroidShakeMonitor(
         } catch (_: RuntimeException) {
             null
         }
-        val wakeUpAccel = try {
-            manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true)
-        } catch (_: RuntimeException) {
-            null
-        }
-        val accelSensor = wakeUpAccel ?: try {
+        val accelSensor = try {
             manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, false)
                 ?: manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         } catch (_: RuntimeException) {
@@ -83,17 +85,24 @@ class AndroidShakeMonitor(
             return
         }
 
-        val sigMotionSensor = if (wakeUpAccel == null) {
+        val wakeTriggerSensors = buildList {
             try {
-                manager.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
+                manager.getDefaultSensor(Sensor.TYPE_MOTION_DETECT, true)?.let {
+                    add("motion_detect" to it)
+                }
             } catch (_: RuntimeException) {
-                null
+                // Cihazda wake-up motion_detect yoksa sessizce geç.
             }
-        } else {
-            null
+            try {
+                manager.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)?.let {
+                    add("significant_motion" to it)
+                }
+            } catch (_: RuntimeException) {
+                // Cihazda significant_motion yoksa sessizce geç.
+            }
         }
 
-        val wakeLock = if (sigMotionSensor != null) {
+        val wakeLock = if (wakeTriggerSensors.isNotEmpty()) {
             try {
                 appContext.getSystemService(PowerManager::class.java)
                     ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
@@ -129,21 +138,24 @@ class AndroidShakeMonitor(
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        var triggerListener: TriggerEventListener? = null
-        if (sigMotionSensor != null) {
+        val wakeBindings = wakeTriggerSensors.map { (triggerName, sensor) ->
+            var bindingRef: WakeTriggerBinding? = null
             val rearmRunnable = Runnable {
-                val stillActive = synchronized(lock) { running && activeTriggerListener === triggerListener }
+                val currentBinding = bindingRef ?: return@Runnable
+                val stillActive = synchronized(lock) {
+                    running && activeWakeTriggers.any { it === currentBinding }
+                }
                 if (!stillActive) return@Runnable
-                val currentTrigger = triggerListener ?: return@Runnable
                 try {
-                    manager.requestTriggerSensor(currentTrigger, sigMotionSensor)
+                    manager.requestTriggerSensor(currentBinding.listener, currentBinding.sensor)
                 } catch (_: RuntimeException) {
                     // Sensör servisi yeniden kurulamadıysa sessizce geç.
                 }
             }
-            triggerListener = object : TriggerEventListener() {
+            val triggerListener = object : TriggerEventListener() {
                 override fun onTrigger(event: TriggerEvent?) {
                     if (!running) return
+                    logger.debug("OSP-90 wake trigger fired: $triggerName")
                     try {
                         wakeLock?.acquire(monitorConfig.wakeWindowMs)
                     } catch (_: RuntimeException) {
@@ -159,6 +171,7 @@ class AndroidShakeMonitor(
                     handler.postDelayed(rearmRunnable, rearmDelayMs)
                 }
             }
+            WakeTriggerBinding(triggerName, sensor, triggerListener).also { bindingRef = it }
         }
 
         val cancelledBeforeRegister = synchronized(lock) {
@@ -169,8 +182,7 @@ class AndroidShakeMonitor(
                 activeListener = listener
                 activeThread = thread
                 activeHandler = handler
-                activeSigMotionSensor = sigMotionSensor
-                activeTriggerListener = triggerListener
+                activeWakeTriggers = wakeBindings
                 activeWakeLock = wakeLock
                 false
             }
@@ -207,19 +219,33 @@ class AndroidShakeMonitor(
             return
         }
 
-        var sigMotionArmed = false
-        if (sigMotionSensor != null && triggerListener != null) {
-            sigMotionArmed = try {
-                manager.requestTriggerSensor(triggerListener, sigMotionSensor)
-            } catch (_: RuntimeException) {
-                false
+        val armedTriggerNames = buildList {
+            for (binding in wakeBindings) {
+                if (!running) break
+                val armed = try {
+                    manager.requestTriggerSensor(binding.listener, binding.sensor)
+                } catch (_: RuntimeException) {
+                    false
+                }
+                if (armed) add(binding.name)
             }
         }
+        val abortedAfterArm = synchronized(lock) { !running || activeListener !== listener }
+        if (abortedAfterArm) {
+            for (binding in wakeBindings) {
+                try {
+                    manager.cancelTriggerSensor(binding.listener, binding.sensor)
+                } catch (_: RuntimeException) {
+                    // Sessizce temizle.
+                }
+            }
+            return
+        }
 
-        val modeLabel = when {
-            wakeUpAccel != null -> "wake-up accel"
-            sigMotionArmed -> "accel + significant-motion wake"
-            else -> "non-wake-up accel"
+        val modeLabel = if (armedTriggerNames.isNotEmpty()) {
+            "non-wakeup accel + wake triggers [${armedTriggerNames.joinToString(",")}]"
+        } else {
+            "non-wakeup accel"
         }
         logger.debug(
             "OSP-90 shake monitor started ($modeLabel, period=${monitorConfig.samplingPeriodUs}us, " +
@@ -235,16 +261,14 @@ class AndroidShakeMonitor(
                 listener = activeListener,
                 thread = activeThread,
                 handler = activeHandler,
-                sigMotionSensor = activeSigMotionSensor,
-                triggerListener = activeTriggerListener,
+                wakeTriggers = activeWakeTriggers,
                 wakeLock = activeWakeLock,
             )
             activeManager = null
             activeListener = null
             activeThread = null
             activeHandler = null
-            activeSigMotionSensor = null
-            activeTriggerListener = null
+            activeWakeTriggers = emptyList()
             activeWakeLock = null
             current
         }
@@ -258,11 +282,13 @@ class AndroidShakeMonitor(
                 // Sensör servisi kapanmışsa sessizce geç.
             }
         }
-        if (snapshot.manager != null && snapshot.sigMotionSensor != null && snapshot.triggerListener != null) {
-            try {
-                snapshot.manager.cancelTriggerSensor(snapshot.triggerListener, snapshot.sigMotionSensor)
-            } catch (_: RuntimeException) {
-                // Tetikleyici zaten kapanmışsa sessizce geç.
+        if (snapshot.manager != null) {
+            for (binding in snapshot.wakeTriggers) {
+                try {
+                    snapshot.manager.cancelTriggerSensor(binding.listener, binding.sensor)
+                } catch (_: RuntimeException) {
+                    // Tetikleyici zaten kapanmışsa sessizce geç.
+                }
             }
         }
 
@@ -281,13 +307,18 @@ class AndroidShakeMonitor(
         }
     }
 
+    private class WakeTriggerBinding(
+        val name: String,
+        val sensor: Sensor,
+        val listener: TriggerEventListener,
+    )
+
     private data class ActiveResources(
         val manager: SensorManager?,
         val listener: SensorEventListener?,
         val thread: HandlerThread?,
         val handler: Handler?,
-        val sigMotionSensor: Sensor?,
-        val triggerListener: TriggerEventListener?,
+        val wakeTriggers: List<WakeTriggerBinding>,
         val wakeLock: PowerManager.WakeLock?,
     )
 

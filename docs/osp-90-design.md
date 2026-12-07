@@ -24,36 +24,41 @@ Bu kart, nöbet (`SosState.Standby`) açıkken iki bağımsız otomatik acil dur
 
 ## 2. İvmeölçer Şiddetli Sarsıntı Algılayıcısı
 
-### 2.1 Donanım, Yapılandırılabilir Örnekleme ve Ekran-Kapalı (Doze) Uyandırma
+### 2.1 Donanım, Yapılandırılabilir Örnekleme ve Pil-Dostu Ekran-Kapalı (Doze) Stratejisi
 - **Yapılandırma (`ShakeMonitorConfig`):**
   - `samplingPeriodUs` (varsayılan `20_000` µs = 50 Hz; en küçük `5_000` µs = 200 Hz sınırı).
-  - `maxReportLatencyUs` (varsayılan `500_000` µs = 0.5 sn donanım FIFO batching).
+  - `maxReportLatencyUs` (varsayılan `1_000_000` µs = 1.0 sn non-wake-up donanım FIFO batching).
   - `wakeWindowMs` (varsayılan `15_000` ms = 15 sn sınırlı `PARTIAL_WAKE_LOCK` penceresi).
-- **Ekran Kapalı / CPU Uykusu Stratejisi (`AndroidShakeMonitor`):**
-  1. Önce donanım uyandırmalı (`wakeUp = true`) `Sensor.TYPE_ACCELEROMETER` istenir (`getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true)`).
-  2. Donanımda wake-up ivmeölçer yoksa standart `TYPE_ACCELEROMETER` ile birlikte her zaman wake-up özellikli, düşük güçlü **`Sensor.TYPE_SIGNIFICANT_MOTION`** (`TriggerEventListener`) kaydedilir. Ekran kapalıyken anlamlı hareket işlemciyi uyandırdığında yalnızca `wakeWindowMs` (15 sn) süre sınırlı `PARTIAL_WAKE_LOCK` (`connect:shake-eval`) alınır, FIFO `flush` edilir ve pencere sonunda tetikleyici yeniden kurulur. Süresiz WakeLock asla tutulmaz.
+- **Pil ve Ekran-Kapalı Stratejisi (`AndroidShakeMonitor`):**
+  - Sürekli wake-up ivmeölçer (`getDefaultSensor(TYPE_ACCELEROMETER, true)`) bilinçli olarak **kullanılmaz**; aksi hâlde donanım FIFO'su saniyede 1–2 kez CPU'yu uyandırıp pil tüketir.
+  - Tüm cihazlarda non-wake-up `TYPE_ACCELEROMETER` (uykuda CPU uyandırmadan sensör-hub tamponuna yazar) + düşük güçlü donanım uyandırma tetikleyicileri **`Sensor.TYPE_MOTION_DETECT` (wake-up)** ve **`Sensor.TYPE_SIGNIFICANT_MOTION`** (`TriggerEventListener`) birlikte kaydedilir. Hareketsiz durumda ikisi de sıfır CPU uyandırması üretir.
+  - Herhangi bir uyandırma tetikleyicisi ateşlendiğinde yalnızca `wakeWindowMs` (15 sn) süre sınırlı `PARTIAL_WAKE_LOCK` (`connect:shake-eval`) alınır, `manager.flush(listener)` ile biriken FIFO örnekleri `ShakeDetector`'a kronolojik olarak boşaltılır ve kilit dolmadan 1 sn önce (`14 sn`) ateşlenen tetikleyici uyanıkken yeniden kurulur.
+  - **Fail-closed hareketsizlik kuralı:** Uyandırma anında *"öncesinde hareketsizdi"* varsayımı **asla yapılmaz**; `ShakeDetector` yalnızca gerçek gelen örneklerle hareketsizliği doğrular.
 - **Yalnızca `Standby` Durumunda Etkin:** `VictimSosService`, `SosController.state` akışını `distinctUntilChanged` ile izleyip sensörü **yalnızca `SosState.Standby` iken** kaydeder; `Off`, `Countdown`, `SosActive` veya `onDestroy()` anında sensör, trigger ve WakeLock serbest bırakılır.
 - **Sensör Yoksa Güvenli No-Op:** İvmeölçersiz cihazda uygulama çökmeden çalışmaya devam eder.
 
-### 2.2 5 Katmanlı Sismik Süzgeç (`ShakeDetector` — saf Kotlin)
-Günlük hareketleri (telefon düşmesi, merdivenden yuvarlanma, yürüme, cepte eğik koşma, bozuk yol araç titreşimi, yavaş çevirme) elerken yüksek binalardaki ~1 Hz yavaş salınımları ve `0.25–0.35g` (MMI VII–VIII) yıkıcı depremleri yakalamak için her `1000 ms` pencere 5 katmandan geçer:
+### 2.2 5 Katmanlı Hareketsizlik-Ön-Koşullu Sismik Süzgeç (`ShakeDetector` — saf Kotlin)
+Berkeley MyShake / Google EEW yaklaşımını izleyen 5 katmanlı yapı, günlük hareketlerin büyük çoğunluğunu (yürüme, merdiven, koşu, masadan alma, kırmızı ışık sonrası toprak yol) azaltırken hem `0.25–0.40g` gerçek AFAD kuvvetli yer hareketi kayıtlarını hem tek yönlü (`1B`) 1 Hz yüksek bina salınımlarını yakalar:
 
 1. **Katman 1 — `dt`-Duyarlı `0.35–5.5 Hz` Bant Geçiren Filtre:**
-   - Yüksek geçiren kesim (`highPassCutoffHz = 0.35 Hz`, $\tau = 1/(2\pi f_c)$): sabit yerçekimini ve yavaş çevirmeyi çıkarır, 1 Hz yüksek bina salınımını zayıflatmadan geçirir.
-   - Alçak geçiren kesim (`lowPassCutoffHz = 5.5 Hz`): 8–15 Hz bozuk yol / motor / telefon titreşim gürültüsünü bastırır.
-   - Gerçek örnek zaman aralığı (`dt`) ile hesaplandığı için örnekleme hızı değiştiğinde (25 / 50 / 100 Hz) kesim frekansları korunur; `> 1_000 ms` örnek boşluğunda filtre sıfırlanır.
-2. **Katman 2 — Kesintisiz Süre (`3 × 1000 ms = 3.0 sn`):**
-   - Tek seferlik darbe veya düşmeyi elemek için ardışık `3` pencerenin tamamı eşiği geçmelidir.
-3. **Katman 3 — Bant-İçi Toplam RMS Eşiği (`>= 2.0 m/s²`):**
-   - Yaklaşık `0.20–0.25g` (MMI VII+) sürekli deprem enerjisini yakalar; hafif `~0.10g` (M4.0 civarı) titreşimleri eler.
-4. **Katman 4 — Yönelimden Bağımsız 3×3 Kovaryans (PCA) Çok-Yönlü Enerji & Salınım:**
-   - Penceredeki 3×3 simetrik kovaryans matrisinin en büyük özdeğeri ($\lambda_1$) güç yinelemesiyle hesaplanır ve ikincil/ortogonal eksen enerjisi `orthogonalRms = sqrt(trace(C) - lambda1) >= 1.05 m/s²` şartı aranır.
-   - Bu ölçüt **telefonun fiziksel eğim açısından tamamen bağımsızdır**: cepte 45° eğik telefonda dikey 1B koşu zıplaması veya dikey çukur darbesi elenirken, hangi açıda durursa dursun 2B/3B deprem salınımı yakalanır.
-   - Ek olarak pencerede toplam işaret değişimi (`zeroCrossings >= 3`, deadband `0.5 m/s²`) aranır (`1.0 Hz` salınım 1 sn pencerede kolayca 4–6 geçiş üretir).
+   - Yüksek geçiren (`0.35 Hz`) sabit yerçekimini çıkarıp 1 Hz yüksek bina salınımını geçirir; alçak geçiren (`5.5 Hz`) 8–15 Hz yol/motor gürültüsünü bastırır. Gerçek `dt` ile hesaplandığı için 25/50/100 Hz hızlarda tutarlıdır; `> 1_000 ms` örnek boşluğunda filtre ve hareketsizlik hazırlığı **fail-closed** sıfırlanır.
+2. **Katman 2 — Gerçek Gözlemlenmiş Yüzey Hareketsizliği (`10 × 1000 ms = 10 sn`, `rms <= 0.12 m/s²`), Yönelim Kararlılığı (`<= 12°`) & Saf Dönme Vetosu (`std(|a|) >= 0.08 m/s²`):**
+   - Algılayıcı yalnızca sarsıntı öncesinde gerçek örneklerle en az `10 sn` yüzey hareketsizliği (`rms <= 0.12 m/s²`, serbest düşme 0) gözlemlerse hazırlanır ve o anki yerçekimi birim vektörünü kilitler (`30 sn` değerlendirme bütçesi — P-dalgasından ana S-dalgasına kadar hazır kalır). Bu eşik masa/komodin gürültüsünü (`~0.01–0.05 m/s²`) geçirirken elde tutulan telefondaki el titremesini eler.
+   - Otururken ayağa kalkma veya telefonu masadan/elden `> 12°` çevirme durumunda hazırlık anında iptal edilir. Ayrıca elde bilek çevirme/salınımında yerçekimi yataya sahte ivme gibi yansırken ham vektör uzunluğu `|a|` sabit (`std(|a|) ≈ 0`) kaldığından `minRawMagnitudeStd = 0.08 m/s²` şartı saf dönme yanlış alarmlarını eler.
+3. **Katman 3 — Yerçekimine Dik Yatay S-Dalgası Enerjisi (`3 × 1000 ms = 3.0 sn`):**
+   - Kilitlenen yerçekimi vektörüne dik yatay bileşende `minHorizontalRms = 0.90 m/s²`, `minHorizontalPeak = 1.50 m/s²`, yatay/dikey oranı `H/V >= 1.15` ve `zeroCrossings >= 2` aranır.
+   - Telefon eğik şarj standında dursa bile çalışır; tek yönlü (`1B`) yüksek bina salınımını engellemez, dikey baskın yürüyüş/elde sallama/araç süspansiyon zıplamasını ise bastırır.
+4. **Katman 4 — Düzenli Yürüyüş/Merdiven Ritmi Vetosu (`300–720 ms` Dikey Otokorelasyon `<= 0.62`, `rms_v > 0.50 m/s²`):**
+   - 3 saniyelik sarsıntı tamponunda `1.39–3.33 Hz` insan adım aralığı gecikmelerinde, anlamlı dikey adım enerjisi (`rms_v > 0.50 m/s²`) bulunduğunda yerçekimi eksenindeki dikey bileşen normalize otokorelasyonu hesaplanır. Sol/sağ adım işaret iptali yaşayan elde sallama ve ceket cebi yürüyüşü dahil düzenli yürüyüş/merdiven ritmi reddedilir; yatay `~2 Hz` 5 katlı bina rezonansları, yatay masa salınımları, düzensiz gerçek depremler (`TK.4624`, `TK.4615`) ve `1.0 Hz` yüksek bina salınımı geçer.
 5. **Katman 5 — Serbest Düşme Vetosu (`|a| < 3.5 m/s²`, `>= 2` örnek/pencere) + Soğuma (`15_000 ms`):**
-   - Merdivenden yuvarlanma, fırlatma ve koşudaki balistik uçuş fazlarını eler. Tetik sonrası `15 sn` soğuma uygulanır.
+   - Fırlatma, merdivenden yuvarlanma ve koşudaki balistik uçuş fazlarını eler; tetik sonrası `15 sn` soğuma ve yeni hareketsizlik şartı uygular.
 
-### 2.3 Mimari Karar (ADR): Çoklu-Telefon Bulut/BLE Konsensüsü Yerine Yerel İvmeölçer + Resmi Bildirim Dinleyici
+### 2.3 Bilinen Fiziksel Sınırlar ve OEM Notu (Şeffaflık)
+- Hiçbir tek-ivmeölçerli algoritma tüm yanlış alarmları **%100 sıfırlamaz** (ör. kırmızı ışıkta 10 sn bekledikten sonra çok sert yatay savrulmalı ve düzensiz bir bozuk yola girilmesi hâlinde tetik riski sıfır değildir; son güvenlik ağı `45 sn` sesli/titreşimli "İyiyim" iptal ekranıdır).
+- Fiziksel testte (`HONOR 400`, Android 16 / MagicOS) `TYPE_SIGNIFICANT_MOTION` (`sns_smd`) sensörünün tek başına masa üzerindeki yatay sarsıntıda CPU'yu uyandırmadığı doğrudan gözlemlendi; bu nedenle `Sensor.TYPE_MOTION_DETECT` (`wakeUp = true`, Android CDD gereği ~5 sn kesintisiz harekette uyanır, hareketsizken sıfır CPU uyandırması üretir) ana uyandırıcı olarak eklendi, `TYPE_SIGNIFICANT_MOTION` yedek olarak bırakıldı.
+- **OEM arka plan kısıtlaması (`HONOR MagicOS` vb.):** Uygulama alta alındığında OEM'in agresif pil yöneticisi arka plan sensör akışını duraklatabilir; kesintisiz arka plan nöbeti için kullanıcının **Pil optimizasyonu istisnası** ve OEM **Uygulama başlatma → Elle yönet (Arka planda çalış)** ayarını açık bırakması gerekir (ekran açıkken başka uygulamadaysa Android'in standart `setFullScreenIntent` kuralı gereği üstten yüksek öncelikli heads-up bildirim, ekran kilitli/kapalıyken doğrudan tam ekran uyarı gösterilir).
+
+### 2.4 Mimari Karar (ADR): Çoklu-Telefon Bulut/BLE Konsensüsü Yerine Yerel İvmeölçer + Resmi Bildirim Dinleyici
 - **Çevrimdışı dayanıklılık (`AC-01`):** Depremde şebeke çökerse bulut konsensüsü geri sayım ulaştıramaz.
 - **Tek cihaz (cold-start) gerçeği:** Enkazda veya kırsalda CONNECT yüklü tek telefon varsa "bölgede N telefon daha sallansın" kuralı asla dolmaz.
 - **Konum gizliliği (`AC-22`):** Afetzede modu hesapsız ve konum toplamadan çalışır.
@@ -104,16 +109,26 @@ Tüm resmi paketler **Google Play Store** üzerinden fiziksel cihaza (**HONOR DN
 
 ## 5. Doğrulama Sonuçları
 
-1. **JVM Birim Testleri (`.\gradlew testDebugUnitTest --tests "com.connect.mobile.sos.trigger.*" --tests "com.connect.mobile.security.ManifestComponentsTest"` — 34/34 GEÇTİ):**
-   - `ShakeDetectorTest` (13/13): 1 Hz `0.25g` yüksek bina (düz & eğik), 2.0–5.0 Hz `0.25–0.35g` depremler, değişken örnekleme hızları (25/50/100 Hz) → **tetikler**; hafif `0.10g` sarsıntı, düşme + darbe, merdivenden yuvarlanma, eğik yürüyüş, eğik 1B koşu zıplaması, balistik uçuş fazlı koşu, bozuk yol / rastgele engebeli yol araç titreşimi, hareketsiz duruş, yavaş dönme, `>1 sn` boşluk, `15 sn` soğuma, `NaN`/`Infinity` → **tetiklemez**; `ShakeMonitorConfig` sınır doğrulaması (`>= 5_000 µs`).
-   - `EarthquakeNotificationFilterTest` (10/10): `tr.gov.icisleri.afad`, `com.afad.deprembilgisistemi`, `edu.boun.rasathane` + `tr-TR` locale altında GMS kanalları (`eew_alert_v2`, `eew_notification_v2` vb.) → **tetikler**; `eew_update`, `io.crossplatform.afad.deprem`, WhatsApp/Gmail, sıradan GMS, sahte/eşleşmeyen imza (`packageVerifier = false`), `FLAG_GROUP_SUMMARY`, `isOngoing`, release'de `com.android.shell`, 30 sn yinelenme → **reddeder**; davranışsal `dispatch()` gizlilik testi (beyaz liste dışı 0 log, kabul edilenlerde 0 metadata sızıntısı); `sha256HexToBytes` 32-bayt doğrulaması.
-   - `TriggerPurityAndPrivacyTest` (2/2): saf katmanda `android.*`/`androidx.*` yokluğu + genişletilmiş statik gizlilik taraması.
-   - `ManifestComponentsTest` (9/9): manifest izin/bileşen kilidi ve `<queries>` bloğunun yalnızca 4 doğrulanmış paketle sınırlı olması (`QUERY_ALL_PACKAGES` yok).
+1. **JVM Birim Testleri (`.\gradlew testDebugUnitTest --tests "com.connect.mobile.sos.trigger.*" --tests "com.connect.mobile.security.ManifestComponentsTest"`):**
+   - `ShakeDetectorTest` (14 test):
+     - **Gerçek AFAD 6 Şubat 2023 Mw 7.7 Kuvvetli Yer Hareketi Kayıtları (ESM / TK ağı):**
+       - `TK.4624` (Kahramanmaraş, `0.365g` — düz, 40° eğik stand ve 25 Hz alt-örnekleme) → **tetikler**.
+       - `TK.4624` `0.25g` ölçekli gerçek dalga formu → **tetikler**; `0.10g` ölçekli → **tetiklemez**.
+       - `TK.0120` (Adana, `0.118g` uzak/hasarsız istasyon — düz & eğik) → **tetiklemez**.
+     - **Tek yönlü yüksek & orta katlı bina salınımı:** 12 sn hareketsizlik sonrası 1B `1.0 Hz 0.25g` yüksek bina (düz & eğik), `2.0 Hz 0.30g` 5 katlı bina rezonansı (düz & eğik) ve `2.2 Hz` yatay masa salınımı → **tetikler**.
+     - **Karşıt günlük hareket tuzakları:** hareket hâlinde yürüme/merdiven/koşu, 12 sn oturup kalkarak yürümeye başlama (yönelim değişimi), 12 sn hareketsizlikten yönelim değişmeden düzenli 2 Hz yürüyüş/merdiven ritmine geçiş (otokorelasyon + H/V), **kırmızı ışıkta 12 sn bekleyip toprak yola girme** (düz & eğik tutucu), uyku sonrası hareketsizlik verisi olmadan uyanma (**fail-closed**), **elde tutma mikro-titremesi ve ±15°/18° bilek çevirme (saf dönme vetosu)**, masadan eline alıp sallama, düşme/çarpma, `>1 sn` boşluk, `NaN`/`Infinity` → **tetiklemez**; soğuma + taze hareketsizlik ve `ShakeMonitorConfig` sınırları doğrulandı.
+   - `EarthquakeNotificationFilterTest` (10 test): `tr.gov.icisleri.afad`, `com.afad.deprembilgisistemi`, `edu.boun.rasathane` + `tr-TR` locale altında GMS kanalları (`eew_alert_v2`, `eew_notification_v2` vb.) → **tetikler**; `eew_update`, `io.crossplatform.afad.deprem`, WhatsApp/Gmail, sıradan GMS, sahte/eşleşmeyen imza, `FLAG_GROUP_SUMMARY`, `isOngoing`, release'de `com.android.shell`, 30 sn yinelenme → **reddeder**; davranışsal `dispatch()` gizlilik testi ve `sha256HexToBytes` doğrulaması.
+   - `TriggerPurityAndPrivacyTest` (2 test): saf katmanda `android.*`/`androidx.*` yokluğu + genişletilmiş statik gizlilik taraması.
+   - `ManifestComponentsTest` (9 test): manifest izin/bileşen kilidi ve `<queries>` bloğunun yalnızca 4 doğrulanmış paketle sınırlı olması (`QUERY_ALL_PACKAGES` yok).
 2. **Android Lint & Derleme:**
    - `.\gradlew lintDebug` (SARIF raporunda `sos/trigger`, `VictimSosService` ve `<queries>` için **0 uyarı**), `.\gradlew assembleDebug`, `.\gradlew compileReleaseKotlin` — tümü **BUILD SUCCESSFUL**.
-3. **Fiziksel Cihaz Doğrulaması (`HONOR 400 / DNY-NX9`, Android 16 / SDK 36 — TAMAMLANDI):**
+3. **Fiziksel Cihaz Doğrulaması (`HONOR 400 / DNY-NX9`, Android 16 / SDK 36):**
    - [x] **Canlı Play Store APK İmza & Sistem Testi (`AndroidNotificationPackageVerifierTest` — 3/3 GEÇTİ, `0.021s`, 0 atlama):** `<queries>` üzerinden 3 resmi uygulama gerçek V3.0 SHA-256 ile kabul, sahte SHA-256 ile reddedildi; `com.google.android.gms` sistem uygulaması olarak doğrulandı; kendi paketimiz ve `io.crossplatform.afad.deprem` reddedildi.
-   - [x] **Canlı Kanal Doğrulaması (`adb shell dumpsys notification --noredact`):** `com.google.android.gms` için `eew_alert_v2` (*Deprem Erken Uyarısı*) ve `eew_notification_v2` (*Deprem Erken Uyarısı Bildirimi*) kabul, sessiz `eew_update` (`mSound=null`) hariç olarak teyit edildi. `com.afad.deprembilgisistemi` uygulamasının tek kanal (`high_importance_channel`) kullandığı gözlemlendi.
-   - [x] **Canlı Sensör Kaydı & Bildirim Tetikleyici (`dumpsys sensorservice` & `cmd notification post`):** Standby açılışında `lsm6dso Accelerometer Non-wakeup` (`20000us`, `500000us` batch) + `sns_smd Wakeup (significant_motion)` birlikte `result=OK` ile bağlandı. Yanlış etiketli bildirimler elendi (`0` PII logu); `adb shell cmd notification post -t "DepremTest" connect_test_earthquake "..."` komutuyla geri sayım alarmı (`id=9201`) anında tetiklendi ve her iki sensör `Standby` çıkışında serbest bırakıldı.
-   - [x] **Ekran Kapalı + Gerçek Deep Doze (`mWakefulness=Dozing`, `deviceidle = IDLE`) Sarsıntı Testi:** Ekran kilitli ve Deep Doze modundayken telefon 4–5 sn iki eksende sallandığında cihaz uyandı ve kilit ekranında geri sayım ekranı açıldı.
+   - [x] **Canlı Kanal Doğrulaması (`adb shell dumpsys notification --noredact`):** `com.google.android.gms` için `eew_alert_v2` ve `eew_notification_v2` kabul, sessiz `eew_update` (`mSound=null`) hariç olarak teyit edildi; `com.afad.deprembilgisistemi` tek kanal (`high_importance_channel`).
+   - [x] **Canlı Sensör Kaydı & Bildirim Tetikleyici:** Standby açılışında non-wake-up `lsm6dso Accelerometer` (`FIFO max=10000 / reserved=3000`) + `motion_detect_wakeup` + `sns_smd Wakeup` birlikte `result=OK` ile bağlandı; yanlış etiketli bildirimler elendi (`0` PII logu); `connect_test_earthquake` ile geri sayım alarmı (`id=9201`) tetiklendi ve sensörler serbest bırakıldı.
+   - [x] **Gerçek Cihaz Saha Testleri (`HONOR 400 / DNY-NX9`, pilde / kablosuz & kablolu):**
+     - **Ekran açık (kablolu & kablosuz):** 15 sn masa hareketsizliği sonrası yatay sarsıntıda geri sayım anında tetiklendi.
+     - **Ekran kapalı + uygulama alta alınmış + kablosuz (pilde):** `TYPE_MOTION_DETECT` (`motion_detect_wakeup`) uyandırdı (`connect:shake-eval` WakeLock + FIFO flush) ve doğrudan kilit ekranında tam ekran geri sayım uyarısı açıldı *(Pil istisnası + HONOR "Uygulama başlatma: Elle yönet / Arka planda çalış" açıkken)*.
+     - **Başka uygulamada / ana ekranda (ekran açık, uygulama alta alınmış):** Üstten yüksek öncelikli heads-up geri sayım bildirimi geldi (standart Android `setFullScreenIntent` davranışı).
+     - **Cepte yürüme + koşma:** Hiç yanlış alarm tetiklenmedi (`0` yanlış alarm).
    - *(Not: API 26–27 `GET_SIGNATURES` yedek dalı `compileReleaseKotlin` ve `lintDebug` ile doğrulandı; fiziksel API 26–27 cihaz mevcut olmadığından yalnızca API 36 fiziksel cihazda canlı koşuldu.)*

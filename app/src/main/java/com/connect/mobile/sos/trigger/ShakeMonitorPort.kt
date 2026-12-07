@@ -5,7 +5,9 @@ package com.connect.mobile.sos.trigger
  *
  * - [samplingPeriodUs] en az `5_000` µs (<= 200 Hz) olarak kısıtlanır; böylece Android 12+'da
  *   `HIGH_SAMPLING_RATE_SENSORS` iznine asla gerek kalmaz.
- * - [maxReportLatencyUs] donanım FIFO toplu raporlama gecikmesidir (varsayılan 0.5 sn).
+ * - [maxReportLatencyUs] non-wake-up donanım FIFO toplu raporlama gecikmesidir (varsayılan 1.0 sn).
+ *   Non-wake-up ivmeölçer CPU uykudayken işlemciyi uyandırmadan dairesel sensör-hub tamponuna
+ *   yazar; `TYPE_SIGNIFICANT_MOTION` uyandırmasında `flush` ile biriken örnekler okunur.
  * - [wakeWindowMs] ekran kapalıyken `TYPE_SIGNIFICANT_MOTION` tetiklendiğinde sınırlı süreli
  *   `PARTIAL_WAKE_LOCK` tutma süresidir (varsayılan 15 sn).
  */
@@ -29,7 +31,7 @@ data class ShakeMonitorConfig(
     companion object {
         const val MIN_SAMPLING_PERIOD_US = 5_000
         const val DEFAULT_SAMPLING_PERIOD_US = 20_000
-        const val DEFAULT_MAX_REPORT_LATENCY_US = 500_000
+        const val DEFAULT_MAX_REPORT_LATENCY_US = 1_000_000
         const val DEFAULT_WAKE_WINDOW_MS = 15_000L
     }
 }
