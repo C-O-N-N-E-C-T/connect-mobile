@@ -6,12 +6,13 @@ import java.io.File
 
 /**
  * OSP-90 (`AC-22`): `sos/trigger/` saf Kotlin sınıflarında Android bağımlılığı olmadığını ve
- * bildirim dinleyicisinin asla mesaj metni/başlığı okumadığını doğrulayan yapısal testler.
+ * bildirim dinleyicisinin asla mesaj metni/başlığı/özeti okumadığını veya ham bildirim nesnesini
+ * loglamadığını doğrulayan yapısal testler.
  */
 class TriggerPurityAndPrivacyTest {
     private val qualified = Regex("""\bandroidx?\.[a-z]+\.[A-Za-z]|\bcom\.connect\.mobile\.R\b""")
     private val forbiddenNotificationReads = Regex(
-        """\b(extras|EXTRA_TITLE|EXTRA_TEXT|EXTRA_BIG_TEXT|EXTRA_SUB_TEXT|EXTRA_INFO_TEXT|EXTRA_SUMMARY_TEXT|tickerText|contentView)\b""",
+        """\b(extras|getExtras|NotificationCompat|RemoteInput|EXTRA_TITLE|EXTRA_TEXT|EXTRA_BIG_TEXT|EXTRA_SUB_TEXT|EXTRA_INFO_TEXT|EXTRA_SUMMARY_TEXT|tickerText|contentView|bigContentView|headsUpContentView)\b|(?:sbn|status|notification)\.toString\s*\(""",
     )
 
     private val allowedAppImports = listOf(
@@ -48,7 +49,7 @@ class TriggerPurityAndPrivacyTest {
     }
 
     @Test
-    fun notificationListenerNeverReadsMessageContent() {
+    fun notificationListenerNeverReadsMessageContentOrDumpsRawStatus() {
         val dir = File("src/main/java/com/connect/mobile/sos/trigger")
         val targets = listOf(
             File(dir, LISTENER_FILE),
@@ -61,7 +62,7 @@ class TriggerPurityAndPrivacyTest {
                 "${f.name}:${i + 1}".takeIf { forbiddenNotificationReads.containsMatchIn(codeOnly(line)) }
             }
         }
-        assertTrue("AC-22 ihlali (bildirim içeriği okunmamalı): $violations", violations.isEmpty())
+        assertTrue("AC-22 ihlali (bildirim içeriği okunmamalı/ham loglanmamalı): $violations", violations.isEmpty())
     }
 
     private fun codeOnly(line: String): String {

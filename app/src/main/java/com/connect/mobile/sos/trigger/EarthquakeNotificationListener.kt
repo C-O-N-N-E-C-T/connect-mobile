@@ -11,8 +11,8 @@ import com.connect.mobile.sos.TriggerSource
 /**
  * OSP-90 (`FR-V-07`, `AC-22`): Katı beyaz listeli resmi deprem bildirimi dinleyicisi.
  *
- * - Yalnızca doğrulanmış resmi paket adlarını (`tr.gov.icisleri.afad`,
- *   `io.crossplatform.afad.deprem`, `edu.boun.rasathane`), `com.google.android.gms`
+ * - Yalnızca Play Store'da doğrulanmış resmi paket adlarını (`tr.gov.icisleri.afad`,
+ *   `com.afad.deprembilgisistemi`, `edu.boun.rasathane`), `com.google.android.gms`
  *   deprem kanallarını ve debug derlemede `com.android.shell` (`connect_test_earthquake`)
  *   etiketini dinler.
  * - Gizlilik (`AC-22`): Başka uygulamaların bildirimleri ilk satırda atlanır; bildirim
@@ -43,11 +43,12 @@ class EarthquakeNotificationListener : NotificationListenerService() {
                 isGroupSummary = isGroupSummary,
             )
 
-            val result = filter.evaluate(meta, SystemClock.elapsedRealtime())
-            if (result is NotificationFilterResult.Accepted) {
-                app.container.log.debug("OSP-90 notification trigger accepted: ${result.match.name}")
-                app.container.sosController.send(SosEvent.Trigger(TriggerSource.NOTIFICATION))
-            }
+            filter.dispatch(
+                meta = meta,
+                elapsedNowMs = SystemClock.elapsedRealtime(),
+                onLog = app.container.log::debug,
+                onTrigger = { app.container.sosController.send(SosEvent.Trigger(TriggerSource.NOTIFICATION)) },
+            )
         } catch (_: RuntimeException) {
             // OEM bildirim servisi veya Binder hatası uygulamayı çökertmemeli.
         }

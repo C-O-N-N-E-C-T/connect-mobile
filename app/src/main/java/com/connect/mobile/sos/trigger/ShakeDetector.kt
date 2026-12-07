@@ -1,5 +1,8 @@
 package com.connect.mobile.sos.trigger
 
+import kotlin.math.PI
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -11,31 +14,49 @@ enum class ShakeDetectionResult {
 }
 
 /**
- * OSP-90: 4 katmanlı yanlış-alarm süzgeci eşikleri.
+ * OSP-90: Bant geçiren sismik filtre + yönelimden bağımsız 3x3 kovaryans (PCA) süzgeç eşikleri.
+ *
+ * - [highPassCutoffHz] (0.35 Hz): sabit yerçekimini ve yavaş telefon çevirme hareketlerini elerken
+ *   yüksek binalardaki ~1 Hz yavaş salınımları geçirir; gerçek `dt` ile hesaplandığı için
+ *   örnekleme hızı değiştiğinde (25/50/100 Hz) kesim frekansı bozulmaz.
+ * - [lowPassCutoffHz] (5.5 Hz): bozuk yol / motor / telefon titreşimi gibi yüksek frekanslı
+ *   gürültüyü bastırır.
+ * - [subWindowMs] × [requiredConsecutiveWindows] = 3.0 sn kesintisiz sarsıntı gerektirir.
+ * - [minMagnitudeRms] (2.0 m/s², ~0.20–0.25g MMI VII+): hasar verici depremleri yakalar, hafif
+ *   sarsıntıları (~0.10g) eler.
+ * - [minOrthogonalRms] (1.05 m/s²): telefon hangi açıyla eğik durursa dursun, tek eksenli (1B)
+ *   koşma/araç zıplamasını 3x3 kovaryans matrisinin en büyük özdeğerini (`lambda1`) çıkararak
+ *   eler; yalnızca gerçek çok-yönlü (2B/3B) salınımı kabul eder.
  */
 data class ShakeDetectorConfig(
-    val gravityAlpha: Float = 0.85f,
-    val subWindowMs: Long = 500L,
-    val requiredConsecutiveWindows: Int = 6,
-    val minSamplesPerWindow: Int = 8,
-    val minMagnitudeRms: Float = 4.5f,
-    val minAxisRms: Float = 1.5f,
-    val minActiveAxes: Int = 2,
-    val minZeroCrossingsPerWindow: Int = 4,
-    val zeroCrossingDeadband: Float = 0.8f,
-    val freeFallMagnitudeThreshold: Float = 2.5f,
-    val freeFallMinSamplesPerWindow: Int = 3,
+    val highPassCutoffHz: Float = 0.35f,
+    val lowPassCutoffHz: Float = 5.5f,
+    val subWindowMs: Long = 1_000L,
+    val requiredConsecutiveWindows: Int = 3,
+    val minSamplesPerWindow: Int = 10,
+    val minMagnitudeRms: Float = 2.0f,
+    val minOrthogonalRms: Float = 1.05f,
+    val minZeroCrossingsPerWindow: Int = 3,
+    val zeroCrossingDeadband: Float = 0.5f,
+    val freeFallMagnitudeThreshold: Float = 3.5f,
+    val freeFallMinSamplesPerWindow: Int = 2,
     val maxSampleGapMs: Long = 1_000L,
     val cooldownMs: Long = 15_000L,
 ) {
     init {
-        require(gravityAlpha > 0f && gravityAlpha < 1f) { "gravityAlpha (0, 1) aralığında olmalı: $gravityAlpha" }
+        require(highPassCutoffHz > 0f && highPassCutoffHz.isFinite()) {
+            "highPassCutoffHz > 0 olmalı: $highPassCutoffHz"
+        }
+        require(lowPassCutoffHz > highPassCutoffHz && lowPassCutoffHz.isFinite()) {
+            "lowPassCutoffHz > highPassCutoffHz olmalı: $lowPassCutoffHz <= $highPassCutoffHz"
+        }
         require(subWindowMs > 0L) { "subWindowMs > 0 olmalı: $subWindowMs" }
         require(requiredConsecutiveWindows > 0) { "requiredConsecutiveWindows > 0 olmalı" }
         require(minSamplesPerWindow > 0) { "minSamplesPerWindow > 0 olmalı" }
         require(minMagnitudeRms > 0f) { "minMagnitudeRms > 0 olmalı" }
-        require(minAxisRms > 0f) { "minAxisRms > 0 olmalı" }
-        require(minActiveAxes in 1..3) { "minActiveAxes 1..3 aralığında olmalı" }
+        require(minOrthogonalRms >= 0f && minOrthogonalRms <= minMagnitudeRms) {
+            "minOrthogonalRms [0, minMagnitudeRms] aralığında olmalı: $minOrthogonalRms"
+        }
         require(minZeroCrossingsPerWindow >= 0) { "minZeroCrossingsPerWindow >= 0 olmalı" }
         require(zeroCrossingDeadband >= 0f) { "zeroCrossingDeadband >= 0 olmalı" }
         require(freeFallMagnitudeThreshold >= 0f) { "freeFallMagnitudeThreshold >= 0 olmalı" }
@@ -49,16 +70,19 @@ data class ShakeDetectorConfig(
  * OSP-90 (`FR-V-07`): Saf Kotlin (`android.*` bağımsız) 5 katmanlı ivmeölçer sarsıntı algılayıcısı.
  *
  * Katmanlar:
- * 1. Yüksek geçiren filtre (`gravityAlpha`) ile sabit yerçekiminin ayrıştırılması; uzun boşlukta sıfırlama.
- * 2. Ardışık alt-pencerelerde kesintisiz süre (`requiredConsecutiveWindows * subWindowMs` = 3.0 sn).
- * 3. Güçlü doğrusal ivme RMS eşiği (`minMagnitudeRms`).
- * 4. Çok eksenli (`minActiveAxes`) salınım ve zero-crossing doğrulaması + tetik sonrası soğuma (`cooldownMs`).
- * 5. Serbest düşme vetosu: merdiven yuvarlanması / fırlatma sırasında oluşan ~0g serbest düşme örneklerini eler.
+ * 1. Örnekleme hızına uyarlı (`dt`-duyarlı) `0.35–5.5 Hz` bant geçiren filtre; uzun boşlukta sıfırlama.
+ * 2. Ardışık alt-pencerelerde kesintisiz süre (`3 × 1000 ms = 3.0 sn`).
+ * 3. Toplam bant-içi RMS enerji eşiği (`minMagnitudeRms`).
+ * 4. Yönelimden bağımsız çok-yönlü enerji (`minOrthogonalRms = sqrt(trace(C) - lambda1)`) ve
+ *    çift yönlü salınım (`minZeroCrossingsPerWindow`) doğrulaması + tetik sonrası soğuma.
+ * 5. Serbest düşme vetosu: fırlatma, merdiven yuvarlanması ve koşudaki balistik uçuş fazlarını eler.
  */
 class ShakeDetector(
     private val config: ShakeDetectorConfig = ShakeDetectorConfig(),
 ) {
     private val lock = Any()
+    private val tauHighPassSec = 1.0 / (2.0 * PI * config.highPassCutoffHz.toDouble())
+    private val tauLowPassSec = 1.0 / (2.0 * PI * config.lowPassCutoffHz.toDouble())
     private val freeFallThresholdSq =
         (config.freeFallMagnitudeThreshold * config.freeFallMagnitudeThreshold).toDouble()
 
@@ -67,15 +91,21 @@ class ShakeDetector(
     private var windowStartMs = 0L
     private var lastTriggerMs = NO_TRIGGER
 
-    private var gravityX = 0f
-    private var gravityY = 0f
-    private var gravityZ = 0f
+    private var gravityX = 0.0
+    private var gravityY = 0.0
+    private var gravityZ = 0.0
+
+    private var bandX = 0.0
+    private var bandY = 0.0
+    private var bandZ = 0.0
 
     private var sampleCount = 0
-    private var sumSqX = 0.0
-    private var sumSqY = 0.0
-    private var sumSqZ = 0.0
-    private var sumSqMag = 0.0
+    private var covXX = 0.0
+    private var covXY = 0.0
+    private var covXZ = 0.0
+    private var covYY = 0.0
+    private var covYZ = 0.0
+    private var covZZ = 0.0
 
     private var signX = 0
     private var signY = 0
@@ -90,34 +120,44 @@ class ShakeDetector(
         }
 
         if (!initialized || timestampMs < lastTimestampMs || (timestampMs - lastTimestampMs) > config.maxSampleGapMs) {
-            seedFilter(x, y, z, timestampMs)
+            seedFilter(x.toDouble(), y.toDouble(), z.toDouble(), timestampMs)
             return@synchronized ShakeDetectionResult.NONE
         }
 
-        val alpha = config.gravityAlpha
-        val oneMinusAlpha = 1f - alpha
-        gravityX = alpha * gravityX + oneMinusAlpha * x
-        gravityY = alpha * gravityY + oneMinusAlpha * y
-        gravityZ = alpha * gravityZ + oneMinusAlpha * z
+        val dtMs = max(1L, timestampMs - lastTimestampMs)
+        val dtSec = dtMs / 1000.0
+
+        val alphaHp = tauHighPassSec / (tauHighPassSec + dtSec)
+        val oneMinusHp = 1.0 - alphaHp
+        gravityX = alphaHp * gravityX + oneMinusHp * x
+        gravityY = alphaHp * gravityY + oneMinusHp * y
+        gravityZ = alphaHp * gravityZ + oneMinusHp * z
 
         val lx = x - gravityX
         val ly = y - gravityY
         val lz = z - gravityZ
 
-        sumSqX += (lx * lx).toDouble()
-        sumSqY += (ly * ly).toDouble()
-        sumSqZ += (lz * lz).toDouble()
-        sumSqMag += (lx * lx + ly * ly + lz * lz).toDouble()
+        val alphaLp = dtSec / (tauLowPassSec + dtSec)
+        bandX += alphaLp * (lx - bandX)
+        bandY += alphaLp * (ly - bandY)
+        bandZ += alphaLp * (lz - bandZ)
+
+        covXX += bandX * bandX
+        covXY += bandX * bandY
+        covXZ += bandX * bandZ
+        covYY += bandY * bandY
+        covYZ += bandY * bandZ
+        covZZ += bandZ * bandZ
         sampleCount++
 
-        val rawMagSq = (x * x + y * y + z * z).toDouble()
+        val rawMagSq = x.toDouble() * x + y.toDouble() * y + z.toDouble() * z
         if (rawMagSq < freeFallThresholdSq) {
             freeFallSamplesInWindow++
         }
 
-        signX = updateAxisSign(lx, signX)
-        signY = updateAxisSign(ly, signY)
-        signZ = updateAxisSign(lz, signZ)
+        signX = updateAxisSign(bandX, signX)
+        signY = updateAxisSign(bandY, signY)
+        signZ = updateAxisSign(bandZ, signZ)
         lastTimestampMs = timestampMs
 
         if ((timestampMs - windowStartMs) < config.subWindowMs) {
@@ -154,9 +194,12 @@ class ShakeDetector(
             initialized = false
             lastTimestampMs = 0L
             windowStartMs = 0L
-            gravityX = 0f
-            gravityY = 0f
-            gravityZ = 0f
+            gravityX = 0.0
+            gravityY = 0.0
+            gravityZ = 0.0
+            bandX = 0.0
+            bandY = 0.0
+            bandZ = 0.0
             consecutiveActiveWindows = 0
             signX = 0
             signY = 0
@@ -168,12 +211,15 @@ class ShakeDetector(
         }
     }
 
-    private fun seedFilter(x: Float, y: Float, z: Float, timestampMs: Long) {
+    private fun seedFilter(x: Double, y: Double, z: Double, timestampMs: Long) {
         initialized = true
         lastTimestampMs = timestampMs
         gravityX = x
         gravityY = y
         gravityZ = z
+        bandX = 0.0
+        bandY = 0.0
+        bandZ = 0.0
         consecutiveActiveWindows = 0
         signX = 0
         signY = 0
@@ -184,18 +230,21 @@ class ShakeDetector(
     private fun resetWindowAccumulators(newStartMs: Long) {
         windowStartMs = newStartMs
         sampleCount = 0
-        sumSqX = 0.0
-        sumSqY = 0.0
-        sumSqZ = 0.0
-        sumSqMag = 0.0
+        covXX = 0.0
+        covXY = 0.0
+        covXZ = 0.0
+        covYY = 0.0
+        covYZ = 0.0
+        covZZ = 0.0
         zeroCrossings = 0
         freeFallSamplesInWindow = 0
     }
 
-    private fun updateAxisSign(value: Float, previousSign: Int): Int {
+    private fun updateAxisSign(value: Double, previousSign: Int): Int {
+        val deadband = config.zeroCrossingDeadband.toDouble()
         val dir = when {
-            value > config.zeroCrossingDeadband -> 1
-            value < -config.zeroCrossingDeadband -> -1
+            value > deadband -> 1
+            value < -deadband -> -1
             else -> return previousSign
         }
         if (previousSign != 0 && dir != previousSign) {
@@ -207,21 +256,86 @@ class ShakeDetector(
     private fun isCurrentWindowActive(): Boolean {
         if (sampleCount < config.minSamplesPerWindow) return false
         if (freeFallSamplesInWindow >= config.freeFallMinSamplesPerWindow) return false
+
         val n = sampleCount.toDouble()
-        val magRms = sqrt(sumSqMag / n)
+        val c00 = covXX / n
+        val c01 = covXY / n
+        val c02 = covXZ / n
+        val c11 = covYY / n
+        val c12 = covYZ / n
+        val c22 = covZZ / n
+
+        val trace = c00 + c11 + c22
+        val magRms = sqrt(max(0.0, trace))
         if (magRms < config.minMagnitudeRms) return false
 
-        val minAxis = config.minAxisRms.toDouble()
-        var activeAxes = 0
-        if (sqrt(sumSqX / n) >= minAxis) activeAxes++
-        if (sqrt(sumSqY / n) >= minAxis) activeAxes++
-        if (sqrt(sumSqZ / n) >= minAxis) activeAxes++
-        if (activeAxes < config.minActiveAxes) return false
+        val dominantEigenvalue = largestEigenvalue3x3(c00, c01, c02, c11, c12, c22, trace)
+        val orthogonalRms = sqrt(max(0.0, trace - dominantEigenvalue))
+        if (orthogonalRms < config.minOrthogonalRms) return false
 
         return zeroCrossings >= config.minZeroCrossingsPerWindow
     }
 
+    /**
+     * 3x3 simetrik pozitif yarı-belirli kovaryans matrisinin en büyük özdeğerini güç yinelemesi
+     * (power iteration) ile hesaplar; telefonun fiziksel duruş açısından tamamen bağımsızdır.
+     */
+    private fun largestEigenvalue3x3(
+        c00: Double,
+        c01: Double,
+        c02: Double,
+        c11: Double,
+        c12: Double,
+        c22: Double,
+        trace: Double,
+    ): Double {
+        if (trace <= EPSILON) return 0.0
+        var vx: Double
+        var vy: Double
+        var vz: Double
+        when {
+            c00 >= c11 && c00 >= c22 -> {
+                vx = 1.0
+                vy = 0.1
+                vz = 0.1
+            }
+            c11 >= c22 -> {
+                vx = 0.1
+                vy = 1.0
+                vz = 0.1
+            }
+            else -> {
+                vx = 0.1
+                vy = 0.1
+                vz = 1.0
+            }
+        }
+        val initNorm = sqrt(vx * vx + vy * vy + vz * vz)
+        vx /= initNorm
+        vy /= initNorm
+        vz /= initNorm
+
+        repeat(POWER_ITERATIONS) {
+            val nx = c00 * vx + c01 * vy + c02 * vz
+            val ny = c01 * vx + c11 * vy + c12 * vz
+            val nz = c02 * vx + c12 * vy + c22 * vz
+            val norm = sqrt(nx * nx + ny * ny + nz * nz)
+            if (norm <= EPSILON) return 0.0
+            vx = nx / norm
+            vy = ny / norm
+            vz = nz / norm
+        }
+
+        val rayleigh =
+            vx * (c00 * vx + c01 * vy + c02 * vz) +
+                vy * (c01 * vx + c11 * vy + c12 * vz) +
+                vz * (c02 * vx + c12 * vy + c22 * vz)
+        return min(trace, max(0.0, rayleigh))
+    }
+
     private companion object {
         const val NO_TRIGGER = Long.MIN_VALUE
+        const val EPSILON = 1e-12
+        const val POWER_ITERATIONS = 14
     }
 }

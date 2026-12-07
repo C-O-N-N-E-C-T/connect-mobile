@@ -46,6 +46,7 @@ import com.connect.mobile.sos.TriggerSource
 import com.connect.mobile.sos.trigger.EarthquakeNotificationFilter
 import com.connect.mobile.sos.trigger.ShakeDetector
 import com.connect.mobile.sos.trigger.ShakeMonitorPort
+import com.connect.mobile.sos.trigger.system.AndroidNotificationPackageVerifier
 import com.connect.mobile.sos.trigger.system.AndroidShakeMonitor
 import com.connect.mobile.sync.EmptyOutboxStore
 import com.connect.mobile.system.BootWallFloor
@@ -186,9 +187,13 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         StandbyModule.createController(appContext, monotonicClock, readinessProbe, standbyReadiness, log)
     }
 
-    // OSP-90 (#5, FR-V-07, AC-22): beyaz listeli resmi deprem bildirimi süzgeci ve yalnızca Standby'da çalışan sarsıntı izleyicisi.
+    // OSP-90 (#5, FR-V-07, AC-22): beyaz listeli + imza doğrulamalı resmi deprem bildirimi süzgeci
+    // ve yalnızca Standby'da çalışan sarsıntı izleyicisi.
     val earthquakeNotificationFilter: EarthquakeNotificationFilter by lazy {
-        EarthquakeNotificationFilter(allowDebugShellTrigger = BuildConfig.DEBUG)
+        EarthquakeNotificationFilter(
+            allowDebugShellTrigger = BuildConfig.DEBUG,
+            packageVerifier = AndroidNotificationPackageVerifier(appContext),
+        )
     }
     val shakeMonitor: ShakeMonitorPort by lazy {
         AndroidShakeMonitor(
