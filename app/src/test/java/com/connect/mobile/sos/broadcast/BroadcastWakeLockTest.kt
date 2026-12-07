@@ -262,6 +262,26 @@ class BroadcastWakeLockTest {
         rig.assertBounded()
     }
 
+    @Test fun heartbeatTickRenewsAnOlderOperationLock() = runTest {
+        val rig = started()
+        rig.controller.echoHeartbeat = false
+        rig.bt.emit(RadioState.OFF)
+        runCurrent()
+        // Kurtarma başlatması tikten 3 sn önce başlar (kilit o anda alınır, Android'de hb + 7 sn'de dolardı).
+        advance(hb - 3_000L)
+        rig.bt.emit(RadioState.ON)
+        runCurrent()
+        assertTrue(rig.wake.held)
+        advance(3_000L)
+        assertEquals(1, rig.controller.count(SosEvent.Heartbeat))
+        rig.radio.completeStart()
+        runCurrent()
+        // Tik kilidi yeniledi: gidiş-dönüş süresi tikten sayılır (hb + 10 sn'ye kadar).
+        advance(7_500L)
+        assertTrue(rig.wake.held)
+        rig.assertBounded()
+    }
+
     @Test fun heartbeatWaitReleasedOnStop() = runTest {
         val rig = started()
         rig.controller.echoHeartbeat = false

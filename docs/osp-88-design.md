@@ -1174,8 +1174,8 @@ Checkpoints (commands run in `connect-mobile/`):
 ---
 
 ## 9. Risks and known limits
-- **No long wake lock in SosActive (D18).** Only the per-operation broadcaster lock (≤ 10 s) and the countdown
-  lock until the first broadcast result exist (§12.4 R1).
+- **No long wake lock in SosActive (D18).** Only the per-operation broadcaster lock (≤ 10 s, also across the
+  heartbeat round trip, re-review F1) and the countdown lock until the first broadcast result exist (§12.4 R1).
   - Heartbeat, phase and retry timers can be late in deep sleep, so battery and duration refresh late.
   - The beacon itself is believed to continue, because the controller is offloaded **[verify]**.
   - Measured in step 7; options in Q3.
