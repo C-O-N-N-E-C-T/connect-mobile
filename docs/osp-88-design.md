@@ -443,6 +443,7 @@ step). Duration 0 means no timeout. The builder values come from the pure `Legac
      Android limits these alarms per app in Doze (docs: about once per 9 min, or "such as 15 minutes"
      **[verify on device]**), so in deep Doze the 5-min heartbeat becomes roughly a 9-min (or 15-min) cadence: the
      lateness is bounded by that limit instead of by the next unrelated CPU wake. Still no wake lock while waiting.
+     *Correction 2026-12-07: device re-run, worst case 225 s late, no 9-min cadence (§12.5, "Device re-run").*
 9. **Degraded packet.** If the K3 port timed out or failed for the current packet (§4.5.3), or the packet could not
    be built (R3), the next heartbeat is armed at `+30 s` instead of `+5 min` (the §12.5 alarm is set for it too;
    Android throttles it in Doze). The heartbeat is armed **before** the
@@ -1127,10 +1128,14 @@ Log file: `adb shell run-as com.connect.mobile cat files/broadcast_log.jsonl`.
      Expected: every heartbeat arrives (no gap longer than the Android allow-while-idle limit), `late` bounded by
      that limit: about 4 min per beat with a 9-min limit, up to about 10 min with a 15-min limit, near 0 when
      the phone is awake. Not "on time": the alarm is inexact even outside Doze. The 10-min phase change can be
-     minutes late when it queues behind a heartbeat alarm. Record per beat: JSONL `update` `late`, logcat
+     minutes late when it queues behind a heartbeat alarm. *(Correction 2026-12-07: measured max 225 s, see the result
+     below.)* Record per beat: JSONL `update` `late`, logcat
      `sos broadcast alarm wake late=…ms` (proves the runtime receiver gets the alarm) and `sos heartbeat late=…`,
      and `adb shell dumpsys alarm | grep -B2 -A6 ALARM_WAKE` (one pending `ELAPSED_WAKEUP` alarm of the app while
      SOS is active, none after stop).
+   - **Device re-run result (2026-12-07, e8d655f, forced deep idle, unplugged, screen off):** 3 alarm deliveries
+     confirmed (`sos broadcast alarm wake`); `late` of the beats woken by the alarm 225 / 127 / 225 s (other beats
+     62 s and the phase change 56 s, woken by other CPU wakes); bounded by the inexact window (see §12.5).
    - Optional with a second phone: the beacon stays visible while the screen is off.
 8. **BT off/on (K5):**
    - quick-settings BT off during SOS → logcat `AdvertisingFailed(BLUETOOTH_OFF)`, the SOS screen shows the error,
@@ -1207,6 +1212,7 @@ Checkpoints (commands run in `connect-mobile/`):
     allow-while-idle alarm, so their lateness is bounded by Android's per-app limit (about 9 or 15 min in Doze
     **[verify]**), not removed. The retry ladder and the op watchdog have no alarm (a due retry is fired when the
     alarm wakes the CPU).
+    *Correction 2026-12-07: the device re-run measured at most 225 s late; the 9/15-min figure does not apply (§12.5, "Device re-run").*
 - **Samsung background limits.**
   - Without the battery exemption, the OS or Samsung "sleeping apps" may kill the process. The sticky restart (about
     1 s on the S24+ [87R §5]) brings back SOS with seq + 1 and a new set.
@@ -1473,3 +1479,18 @@ Checkpoints (commands run in `connect-mobile/`):
   `SCHEDULE_EXACT_ALARM`, which `ManifestComponentsTest` forbids) and the receiver is runtime-only. Files:
   `BroadcastPorts.kt`, `BleSosBroadcaster.kt`, `system/AndroidBroadcastWakeAlarm.kt` (new), `StandbyModule.kt`,
   tests `BroadcastTestDoubles.kt`, `BroadcastWakeAlarmTest.kt` (new); all Eren's.
+
+**Device re-run (2026-12-07).** Step 7 was repeated on the S24+ (SM-S926B, Android 16 / API 36) with build e8d655f:
+forced deep idle, unplugged, screen off, about 30 min.
+- The alarm was delivered 3 times (`dumpsys alarm` ALARM_WAKE at 18:23:33, 18:30:40, 18:45:27, each with
+  `sos broadcast alarm wake` in logcat), so the runtime `RECEIVER_NOT_EXPORTED` receiver does get it (the
+  [unverified] item above is now verified on API 36; API 26–32 is still unverified).
+- Measured lateness: 225 / 127 / 225 s for the alarm-woken heartbeats (62 s and the 10-min phase change at 56 s were
+  woken by other CPU wakes). It equals 0.75 x the delay, the inexact-alarm window (`dumpsys alarm`: window +3m44s
+  for a 5-min alarm). The worst case for a 5-min heartbeat is 225 s. Before the alarm: 74 / 14 / 122 / 412 s.
+- **Correction (the earlier text is kept as history):** the "about 9 min in Doze" (or 15 min) expectation in §4.3,
+  §7.2 step 7, §9 and above does not apply to this app. The device reports `allow_while_idle_quota=72` per hour for
+  this targetSdk (a 7 per hour compat limit applies only to old targetSdk), so the quota is not the limit. The
+  lateness is the inexact window.
+- **User decision 2026-12-07: accepted, no further fix; the 2-min threshold of Q3 is superseded.** An earlier-aim
+  alarm (now + (due - now) / 1.75) was considered and rejected.
