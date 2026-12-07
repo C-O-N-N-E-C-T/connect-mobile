@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-93 (#11): kurtarıcı bulunan afetzedeler listesi ve detayı. Her metin values/strings_victims.xml içinde de olmalı (VictimsStringsParityTest). Değer etiketleri (yaş, cinsiyet, alerji) strings_profile.xml'den ortak kullanılır. -->
+<resources>
+    <string name="victims_open_list">Bulunan afetzedeler</string>
+    <string name="victims_title">Bulunan afetzedeler</string>
+    <string name="victims_back">Geri</string>
+    <string name="victims_ble_notice">Afetzedeler Bluetooth ile kimlik doğrulaması olmadan algılanır. Bilgileri kendi beyanlarıdır.</string>
+    <string name="victims_empty">Henüz afetzede bulunmadı.</string>
+    <string name="victims_absence_hint">Kayıt olmaması, afetzede olmadığı anlamına gelmez.</string>
+    <string name="victims_card_headcount">Kişi: %1$d</string>
+    <string name="victims_card_battery">Pil: %1$d%%</string>
+    <string name="victims_card_duration">SOS süresi %1$d dk</string>
+    <string name="victims_card_last_seen">Son güncelleme %1$s</string>
+    <string name="victims_direct">Doğrudan</string>
+    <string name="victims_relayed">Aktarılmış</string>
+    <string name="victims_signal_lost">Sinyal kaybı</string>
+    <string name="victims_activity_inconclusive">Sonuçsuz gözlem</string>
+    <string name="victims_activity_detected">Etkinlik saptandı</string>
+    <string name="victims_activity_none">Etkinlik saptanmadı</string>
+    <string name="victims_detail_title">Afetzede %1$s</string>
+    <string name="victims_health_title">Sağlık bilgisi</string>
+    <string name="victims_unverified">Kendi beyanıdır, doğrulanmamıştır — laboratuvar çapraz eşleştirmesi olmadan kan transfüzyonu için kullanmayın.</string>
+    <string name="victims_no_consent">Hiçbir sağlık bilgisi paylaşılmadı.</string>
+    <string name="victims_health_blood">Kan grubu</string>
+    <string name="victims_health_age">Yaş grubu</string>
+    <string name="victims_health_gender">Cinsiyet</string>
+    <string name="victims_health_allergies">Alerjiler</string>
+    <string name="victims_health_chronic">Kronik hastalıklar</string>
+    <string name="victims_notes_title">Saha notları</string>
+    <string name="victims_note_hint">Saha notu yazın</string>
+    <string name="victims_note_add">Not ekle</string>
+    <string name="victims_note_invalid">Not girin (en fazla 500 karakter).</string>
+    <string name="victims_no_notes">Henüz not yok.</string>
+    <string name="victims_deleted">Bu afetzede kaydı artık mevcut değil.</string>
+    <string name="victims_debug_seed">DEBUG: örnek afetzede ekle</string>
+    <string name="victims_unspecified">Belirtilmedi</string>
+    <string name="victims_age_0_2">0–2</string>
+    <string name="victims_age_3_12">3–12</string>
+    <string name="victims_age_13_17">13–17</string>
+    <string name="victims_age_18_64">18–64</string>
+    <string name="victims_age_65_plus">65+</string>
+    <string name="victims_gender_female">Kadın</string>
+    <string name="victims_gender_male">Erkek</string>
+    <string name="victims_gender_other">Diğer</string>
+    <string name="victims_allergy_antibiotics">Penisilin / antibiyotik</string>
+    <string name="victims_allergy_nsaid">NSAİİ (ağrı kesiciler)</string>
+    <string name="victims_allergy_latex">Lateks</string>
+    <string name="victims_chronic_diabetes">Diyabet / insülin</string>
+    <string name="victims_chronic_anticoagulant">Kan sulandırıcı kullanımı</string>
+    <string name="victims_chronic_kidney">Böbrek hastalığı / diyaliz</string>
+    <string name="victims_load_error">Afetzedeler yüklenemedi.</string>
+    <string name="victims_retry">Yeniden dene</string>
+    <string name="victims_loading">Yükleniyor…</string>
+    <string name="victims_note_save_failed">Not kaydedilemedi. Metniniz korundu; yeniden deneyin.</string>
+</resources>

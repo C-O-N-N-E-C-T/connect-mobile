@@ -39,6 +39,8 @@ fun MissionScreen(
     // OSP-76: reconnection upload state and the "sign in online" action of step 3.
     sync: SyncBanner = SyncBanner.None,
     onSignInToUpload: () -> Unit = {},
+    // OSP-93: bulunan afetzedeler listesine giriş; verilmezse düğme çizilmez.
+    onOpenVictims: (() -> Unit)? = null,
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     // Not remembered: a time-zone change does not recreate the activity, so format on every composition.
@@ -76,6 +78,11 @@ fun MissionScreen(
                 OutlinedButton(onClick = onSignInToUpload, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.sync_sign_in_button))
                 }
+            }
+        }
+        if (onOpenVictims != null) {
+            Button(onClick = onOpenVictims, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.victims_open_list))
             }
         }
         Button(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
