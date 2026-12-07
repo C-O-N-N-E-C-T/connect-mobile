@@ -10,6 +10,7 @@ import com.connect.mobile.sos.standby.SosEffect.BroadcastUpdate
 import com.connect.mobile.sos.standby.SosEffect.CancelAlert
 import com.connect.mobile.sos.standby.SosEffect.CancelSelfCheck
 import com.connect.mobile.sos.standby.SosEffect.DisarmCountdown
+import com.connect.mobile.sos.standby.SosEffect.DisarmCountdownKeepWakeLock
 import com.connect.mobile.sos.standby.SosEffect.EnsureAlertChannel
 import com.connect.mobile.sos.standby.SosEffect.EnsureHost
 import com.connect.mobile.sos.standby.SosEffect.ScheduleSelfCheck
@@ -58,18 +59,27 @@ object SosReducer {
             }
             SosEvent.ProfileChanged, SosEvent.Heartbeat -> if (s is SosState.SosActive) {
                 val next = SeqPolicy.next(s, ctx.newSessionId)
-                changed(m.copy(state = next), BroadcastUpdate(next))
+                changed(m.copy(state = next), BroadcastUpdate(next, heartbeat = e == SosEvent.Heartbeat))
             } else {
                 ignored(m, e)
             }
             // Yayın hatası kalıcı tutulmaz (#9 geri yüklemeden sonra yeniden bildirir).
+            // OSP-88 Q2 (c): servis yokken D8'in PERMISSION_MISSING'i yayın başladı diye silinmez; diğer
+            // hatalar her zaman silinir.
             SosEvent.AdvertisingStarted -> if (s is SosState.SosActive) {
-                Transition(m.copy(state = s.copy(advertisingError = null)), emptyList(), persist = false, ignored = false)
+                val keep = s.advertisingError == AdvertisingError.PERMISSION_MISSING && !ctx.hostRunning
+                val next = if (keep) s else s.copy(advertisingError = null)
+                Transition(m.copy(state = next), emptyList(), persist = false, ignored = false)
             } else {
                 ignored(m, e)
             }
+            // OSP-88 review R9: servis yokken PERMISSION_MISSING başka bir yayın hatasıyla da ezilmez (yoksa araya
+            // giren BLUETOOTH_OFF'tan sonraki AdvertisingStarted, servis hâlâ yokken hatayı silerdi). Servis
+            // başlayınca hostStarted siler ve BroadcastStart ister; #9 gerçek hatasını o anda yeniden bildirir.
             is SosEvent.AdvertisingFailed -> if (s is SosState.SosActive) {
-                Transition(m.copy(state = s.copy(advertisingError = e.error)), emptyList(), persist = false, ignored = false)
+                val keep = s.advertisingError == AdvertisingError.PERMISSION_MISSING && !ctx.hostRunning
+                val next = if (keep) s else s.copy(advertisingError = e.error)
+                Transition(m.copy(state = next), emptyList(), persist = false, ignored = false)
             } else {
                 ignored(m, e)
             }
@@ -109,11 +119,15 @@ object SosReducer {
     /**
      * Review M2: servis yeniden ön plana geçti. D8'in SosActive'e koyduğu `PERMISSION_MISSING` kalkar
      * (yayın hatası kalıcı tutulmaz: persist yok). Diğer durumlarda etkisiz.
+     *
+     * OSP-88 Q2 (c): hata silinirken AYNI sessionId ve seq ile `BroadcastStart` da istenir; #9 bunu "yayında
+     * olduğundan emin ol" sayar ve set yoksa önbellekteki baytlarla hemen dener (yeni aktivasyon değildir).
      */
     fun hostStarted(m: SosMachine): Transition {
         val s = m.state
         return if (s is SosState.SosActive && s.advertisingError == AdvertisingError.PERMISSION_MISSING) {
-            Transition(m.copy(state = s.copy(advertisingError = null)), emptyList(), persist = false, ignored = false)
+            val active = s.copy(advertisingError = null)
+            Transition(m.copy(state = active), listOf(BroadcastStart(active)), persist = false, ignored = false)
         } else {
             Transition(m, emptyList(), persist = false, ignored = true)
         }
@@ -160,10 +174,14 @@ object SosReducer {
         is SosState.SosActive -> ignored(m, e)
     }
 
-    /** Countdown → SosActive (NeedHelp, süre doldu). */
+    /**
+     * Countdown → SosActive (NeedHelp, süre doldu). OSP-88 review R1 (a): yayın eşzamansız başladığı için
+     * geri sayım WakeLock'u ilk yayın sonucuna kadar tutulur (ekran kilitliyken telefon yayın başlamadan
+     * uykuya dalmasın).
+     */
     private fun expireOrHelp(m: SosMachine, ctx: ReduceContext): Transition {
         val active = activate(ctx)
-        return changed(m.copy(state = active), DisarmCountdown, CancelAlert, BroadcastStart(active))
+        return changed(m.copy(state = active), DisarmCountdownKeepWakeLock, CancelAlert, BroadcastStart(active))
     }
 
     /** Yeni SOS oturumu: yeni sessionId, seq 0, başlangıç zamanı şimdi (duvar saati, sözleşme gereği). */

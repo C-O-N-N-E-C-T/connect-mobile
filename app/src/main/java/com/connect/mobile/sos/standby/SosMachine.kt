@@ -27,10 +27,19 @@ sealed interface SosEffect {
     data object EnsureAlertChannel : SosEffect
     data class ArmCountdown(val deadlineElapsedMs: Long) : SosEffect
     data object DisarmCountdown : SosEffect
+
+    /**
+     * OSP-88 review R1 (a): geri sayım SÜRE DOLUNCA (ya da NeedHelp ile) SosActive'e geçerken zamanlayıcı
+     * kaldırılır ama geri sayım WakeLock'u bırakılmaz: yayıncının ilk sonucuna (`AdvertisingStarted` ya da
+     * `AdvertisingFailed`) ya da SosActive'den çıkışa kadar tutulur. Üst sınır kilidin mevcut süreli
+     * alınışıdır (kalan süre + 15 sn); daha uzun kilit alınmaz, SosActive boyunca kilit yoktur (D18).
+     */
+    data object DisarmCountdownKeepWakeLock : SosEffect
     data object ShowAlert : SosEffect
     data object CancelAlert : SosEffect
     data class BroadcastStart(val active: SosState.SosActive) : SosEffect
-    data class BroadcastUpdate(val active: SosState.SosActive) : SosEffect
+    /** @param heartbeat OSP-88 R12: güncellemeyi #9'un kalp atışı doğurdu (yayıncı günlüğü doğru etiketlesin). */
+    data class BroadcastUpdate(val active: SosState.SosActive, val heartbeat: Boolean = false) : SosEffect
     data object BroadcastStop : SosEffect
     data object ScheduleSelfCheck : SosEffect
     data object CancelSelfCheck : SosEffect
@@ -39,6 +48,9 @@ sealed interface SosEffect {
 /**
  * Saf indirgeyicinin girdisi: o anki saatler ve ayar. [newSessionId] yalnızca yeni oturum gerektiğinde
  * çağrılır (sessionId üreteci tembel; FakeSosController ile aynı rastgele sayı sırası).
+ *
+ * @param hostRunning OSP-88 Q2 (c): nöbetçi servis şu an çalışıyor mu; servis yokken `AdvertisingStarted`
+ *   D8'in `PERMISSION_MISSING`'ini silmez.
  */
 data class ReduceContext(
     val nowElapsedMs: Long,
@@ -46,6 +58,7 @@ data class ReduceContext(
     val bootCount: Int,
     val countdownMs: Long,
     val newSessionId: () -> Long,
+    val hostRunning: Boolean,
 )
 
 /**
