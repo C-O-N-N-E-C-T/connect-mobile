@@ -46,7 +46,7 @@ data class ShakeDetectorConfig(
     val subWindowMs: Long = 1_000L,
     val requiredStillWindows: Int = 10,
     val maxStillRms: Float = 0.12f,
-    val armedEvaluationWindows: Int = 30,
+    val armedEvaluationWindows: Int = 90,
     val maxTiltDegrees: Float = 12f,
     val violentTiltOverridePeak: Float = 8.0f,
     val requiredConsecutiveWindows: Int = 3,

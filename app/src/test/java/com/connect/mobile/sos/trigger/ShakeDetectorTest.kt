@@ -53,15 +53,31 @@ class ShakeDetectorTest {
     }
 
     @Test
-    fun realAfadAdanaTk0120LowIntensityRecordDoesNotTrigger() {
+    fun realAfadAdanaTk0120LowIntensityRecordDoesNotTriggerAndLateMainShockAt040gTriggers() {
         val tk0120 = loadAfadCsv("/seismic/afad_tk_0120_20230206_mw77_50hz.csv")
         assertTrue("AFAD TK.0120 kaydı yüklü olmalı", tk0120.size >= 3_000)
 
         val uprightTriggers = feedRecords(tk0120)
-        assertTrue("Gerçek AFAD TK.0120 (0.118g uzak istasyon) tetiklememeli: $uprightTriggers", uprightTriggers.isEmpty())
+        assertTrue("Gerçek AFAD TK.0120 (0.114g uzak istasyon) tetiklememeli: $uprightTriggers", uprightTriggers.isEmpty())
 
         val tiltedTriggers = feedRecords(tk0120, tiltPhone = true)
         assertTrue("Gerçek AFAD TK.0120 (eğik) tetiklememeli: $tiltedTriggers", tiltedTriggers.isEmpty())
+
+        // Uzun kırılmalı depremde 30 sn'den uzun hafif ön titreşim ardından gelen 0.40g ana S-dalgası
+        // (t=56..61s) 90 sn değerlendirme bütçesi sayesinde kaçırılmadan tetiklemeli.
+        val scale040g = 0.40f / 0.114f
+        val lateMainShockUpright = feedRecords(tk0120, scale = scale040g)
+        assertEquals(
+            "Geç gelen 0.40g ana şok (TK.0120 ölçekli, düz) tetiklemeli: $lateMainShockUpright",
+            1,
+            lateMainShockUpright.size,
+        )
+        val lateMainShockTilted = feedRecords(tk0120, scale = scale040g, tiltPhone = true)
+        assertEquals(
+            "Geç gelen 0.40g ana şok (TK.0120 ölçekli, 40° eğik) tetiklemeli: $lateMainShockTilted",
+            1,
+            lateMainShockTilted.size,
+        )
     }
 
     @Test

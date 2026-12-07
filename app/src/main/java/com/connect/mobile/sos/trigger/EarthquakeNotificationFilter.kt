@@ -1,7 +1,5 @@
 package com.connect.mobile.sos.trigger
 
-import java.util.Locale
-
 /**
  * OSP-90 (`AC-22` gizlilik sınırı): Dinleyicinin okuduğu tek bildirim verisi paket adı, kanal,
  * etiket, anahtar ve bayrak meta verisidir. Bildirim başlığı, metni veya ekstra içerikleri
@@ -41,9 +39,10 @@ fun interface NotificationPackageVerifier {
  *
  * Yalnızca Play Store'da doğrulanmış ve imzası eşleşen resmi paketleri (`tr.gov.icisleri.afad`,
  * `com.afad.deprembilgisistemi`, `edu.boun.rasathane`), sistem uygulaması olan
- * `com.google.android.gms` içindeki aktif deprem uyarı kanallarını (`eew_alert_v2`,
- * `eew_notification_v2` vb.; sessiz `eew_update` hariç) ve debug derlemede `com.android.shell`
- * test etiketini kabul eder; diğer tüm bildirimleri içerik okumadan ve loglamadan reddeder.
+ * `com.google.android.gms` içindeki birebir doğrulanmış aktif deprem uyarı kanallarını
+ * (`eew_alert_v2`, `eew_notification_v2`; sessiz `eew_update` ve diğer kanallar hariç) ve debug
+ * derlemede `com.android.shell` test etiketini kabul eder; diğer tüm bildirimleri içerik okumadan
+ * ve loglamadan reddeder.
  */
 class EarthquakeNotificationFilter(
     private val allowDebugShellTrigger: Boolean = false,
@@ -126,11 +125,8 @@ class EarthquakeNotificationFilter(
         }
     }
 
-    private fun isGmsEarthquakeChannel(channelId: String?): Boolean {
-        val normalized = channelId?.takeIf { it.isNotBlank() }?.lowercase(Locale.ROOT) ?: return false
-        if (GMS_EXCLUDED_CHANNEL_TOKENS.any { excluded -> excluded in normalized }) return false
-        return GMS_EARTHQUAKE_CHANNEL_TOKENS.any { token -> token in normalized }
-    }
+    private fun isGmsEarthquakeChannel(channelId: String?): Boolean =
+        channelId != null && channelId in GMS_VERIFIED_EARTHQUAKE_CHANNELS
 
     companion object {
         /**
@@ -156,20 +152,14 @@ class EarthquakeNotificationFilter(
         const val DEFAULT_MAX_TRACKED_KEYS = 64
 
         /**
-         * HONOR DNY-NX9 (Android 16) `dumpsys notification --noredact` çıktısında doğrulanan canlı
-         * GMS kanalları:
-         * - Kabul: `eew_alert_v2` (Deprem Erken Uyarısı), `eew_notification_v2` (Deprem Erken Uyarısı Bildirimi)
-         * - Hariç: `eew_update` (Deprem Erken Uyarı Güncellemeleri, mSound=null — sessiz durum güncellemesi)
+         * HONOR DNY-NX9 (Android 16) `dumpsys notification --noredact` çıktısında canlı doğrulanan
+         * birebir GMS aktif deprem uyarı kanalları:
+         * - Kabul (birebir): `eew_alert_v2` (Deprem Erken Uyarısı), `eew_notification_v2` (Deprem Erken Uyarısı Bildirimi)
+         * - Hariç: `eew_update` (mSound=null sessiz güncelleme) ve diğer tüm GMS kanalları
          */
-        private val GMS_EARTHQUAKE_CHANNEL_TOKENS = listOf(
-            "earthquake",
-            "eew",
-            "seismic",
-            "ealert",
-            "quake",
-        )
-        private val GMS_EXCLUDED_CHANNEL_TOKENS = listOf(
-            "eew_update",
+        val GMS_VERIFIED_EARTHQUAKE_CHANNELS: Set<String> = setOf(
+            "eew_alert_v2",
+            "eew_notification_v2",
         )
 
         fun sha256HexToBytes(hex: String): ByteArray {

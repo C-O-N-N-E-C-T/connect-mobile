@@ -101,21 +101,16 @@ class EarthquakeNotificationFilterTest {
     }
 
     @Test
-    fun gmsTriggersOnlyOnActiveEarthquakeChannelsAndExcludesSilentUpdatesUnderTurkishLocale() {
+    fun gmsTriggersOnlyOnExactVerifiedEarthquakeChannels() {
         val filter = EarthquakeNotificationFilter(allowDebugShellTrigger = false)
         val prevLocale = Locale.getDefault()
         try {
             Locale.setDefault(Locale.forLanguageTag("tr-TR"))
 
-            // HONOR DNY-NX9 (Android 16) cihazında canlı doğrulanan kanallar + genel belirteçler
+            // HONOR DNY-NX9 (Android 16) cihazında canlı doğrulanan yalnızca 2 birebir kanal kabul edilir
             val acceptedChannels = listOf(
                 "eew_alert_v2",
                 "eew_notification_v2",
-                "earthquake_alerts",
-                "ANDROID_EEW_CHANNEL",
-                "SEISMIC_WARNING",
-                "com.google.android.gms.location.quake.ealert",
-                "QUAKE_TAKE_ACTION",
             )
             acceptedChannels.forEachIndexed { i, channel ->
                 val result = filter.evaluate(
@@ -133,8 +128,21 @@ class EarthquakeNotificationFilterTest {
                 )
             }
 
-            // `eew_update` (Android 16'da mSound=null sessiz güncelleme kanalı) reddedilmeli
-            val ignoredChannels = listOf("eew_update", "EEW_UPDATE", "location_updates", "backup_status", "", null)
+            // Sessiz `eew_update`, alt-string içeren gevşek adlar ve diğer GMS kanalları reddedilmeli
+            val ignoredChannels = listOf(
+                "eew_update",
+                "EEW_ALERT_V2",
+                "eew_alert_v2_extra",
+                "earthquake_alerts",
+                "ANDROID_EEW_CHANNEL",
+                "SEISMIC_WARNING",
+                "com.google.android.gms.location.quake.ealert",
+                "QUAKE_TAKE_ACTION",
+                "location_updates",
+                "backup_status",
+                "",
+                null,
+            )
             ignoredChannels.forEachIndexed { i, channel ->
                 val result = filter.evaluate(
                     NotificationMetadata(
