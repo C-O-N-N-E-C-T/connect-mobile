@@ -207,6 +207,9 @@ sos/standby/StandbyModule.kt          wiring: builds the broadcaster, passes it 
   - Why a ticker: coroutine `delay` is understood not to advance while the CPU is suspended [87D §3.3, verify].
     A waiting timer never holds a wake lock (D18, Q3 a), so the ticker bounds lateness to the next CPU wake
     (§9, Q3).
+  - **Q3 follow-up (§12.5).** The heartbeat and phase timers are also backed by one inexact allow-while-idle alarm
+    at the earlier of their due times; whichever wakes first fires the timer (the token drops the second). The
+    retry ladder, the op watchdog and the stop-confirm wait have no alarm.
 - **Wake locks (§12.4 R1).**
   - Countdown expiry: the countdown lock (remaining + 15 s, D18) is **kept** until the controller receives the first
     `AdvertisingStarted`/`AdvertisingFailed`, or the state leaves SosActive (R1 a).
@@ -408,7 +411,7 @@ step). Duration 0 means no timeout. The builder values come from the pure `Legac
 1. **Owner.** `BleSosBroadcaster` owns one heartbeat timer per Active session [87D §1.2; J88].
 2. **Due time.** Armed at `nowElapsed + 300_000` on `start()` and **re-armed on every `update()`**. So the heartbeat
    fires 5 min after the **last** seq change: a profile change resets it, and no two seq bumps come seconds apart.
-3. **On firing** (ticker reached the due time):
+3. **On firing** (ticker reached the due time, or the §12.5 alarm woke the CPU after it):
    - send `SosEvent.Heartbeat` through the sink;
    - re-arm at `now + 300_000` at once, so a lost or ignored event cannot stop the cadence;
    - set `heartbeatOutstanding = (dueElapsed, firedElapsed)`.
@@ -430,10 +433,18 @@ step). Duration 0 means no timeout. The builder values come from the pure `Legac
      awake. The only exceptions are the countdown lock until the first broadcast result and the broadcaster's
      ≤ 10 s lock while one Android operation is in flight (§3.3, R1); the heartbeat ticker itself never holds one.
    - The ticker fires at the first CPU wake after the due time. The BLE controller keeps advertising the frozen
-     packet while the CPU sleeps **[verify, step 7]**.
+     packet while the CPU sleeps (seen in step 7: the set stayed on air through 30 min of forced deep idle).
    - Lateness is measured in §7.2 step 7 (`late` field). The fallback options are Q3.
+   - **Q3 follow-up (user, 2026-12-07; §12.5).** Step 7 measured `late` up to 412 s, so the broadcaster now also
+     sets one inexact `AlarmManager.setAndAllowWhileIdle(ELAPSED_REALTIME_WAKEUP)` alarm at
+     `min(heartbeat due, phase due)`. When it is delivered, the broadcaster takes its ≤ 10 s lock and fires every
+     timer that is due by `elapsedRealtime` exactly as the ticker would, then sets the alarm for the next due time.
+     Android limits these alarms per app in Doze (docs: about once per 9 min, or "such as 15 minutes"
+     **[verify on device]**), so in deep Doze the 5-min heartbeat becomes roughly a 9-min (or 15-min) cadence: the
+     lateness is bounded by that limit instead of by the next unrelated CPU wake. Still no wake lock while waiting.
 9. **Degraded packet.** If the K3 port timed out or failed for the current packet (§4.5.3), or the packet could not
-   be built (R3), the next heartbeat is armed at `+30 s` instead of `+5 min`. The heartbeat is armed **before** the
+   be built (R3), the next heartbeat is armed at `+30 s` instead of `+5 min` (the §12.5 alarm is set for it too;
+   Android throttles it in Doze). The heartbeat is armed **before** the
    build (R2), so a build failure never leaves a session without a heartbeat. This gets a complete packet on air quickly without OSP-88 inventing a seq change:
    #4 still does the increment.
 
@@ -784,8 +795,8 @@ enforces this (§7.1).
   wait and takes its own lock (no leak, no stale "held" state). So the K5 heartbeat retry point (the only retry
   point after ladder exhaustion) is not delayed by a CPU suspend during the persist.
 - **Limits (R1).** After a failed first attempt both locks are released (never held between operations), and the
-  5 s / 15 s / 60 s ladder timer does not wake the CPU, so a retry on a locked phone can be late until the next
-  CPU wake (§9, Q3). `ManualSos` from Countdown (screen on, user present) and a SosActive restore after process
+  5 s / 15 s / 60 s ladder timer does not wake the CPU (it has no §12.5 alarm), so a retry on a locked phone can be
+  late until the next CPU wake (§9, Q3); a due retry is still fired when the heartbeat/phase alarm wakes the CPU. `ManualSos` from Countdown (screen on, user present) and a SosActive restore after process
   death have no lock on the controller → broadcaster hop; the broadcaster's own lock starts when it handles
   `Start`. The BT-ON receiver → `trySend` → actor hop has no lock either (a very small window; the lock starts
   when the actor handles the radio command). The heartbeat hop is covered (see above).
@@ -1007,6 +1018,8 @@ internal fun bleStatusOf(code: Int): BleStatus                                  
 - **Permissions and services.** Every permission is declared: `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`, legacy BT,
   FGS `connectedDevice`. The FGS is already the host.
 - **Not manifest components.** The receiver is registered at runtime, and `AlarmManager` is not used (Q3 (a)).
+  Amended by §12.5: an inexact allow-while-idle alarm is used, with a second runtime-only receiver
+  (`RECEIVER_NOT_EXPORTED`); it needs no permission and no manifest entry.
 - **Libraries.** `kotlinx-serialization-json` (JSONL) and coroutines are already `implementation`. `java.time.Instant`
   is available from API 26.
 - **Excluded:** Robolectric, Mockito, `SCHEDULE_EXACT_ALARM` (forbidden by `ManifestComponentsTest`).
@@ -1037,6 +1050,7 @@ Test doubles live in `app/src/test/java/com/connect/mobile/sos/broadcast/Broadca
 | Unchanged and still passing | `SosReducerTest`, `SosRestoreTest`, `StandbySosControllerTest` (uses `FakeBroadcaster`), `SosControllerContractTest`, `AdvertisementBudgetTest`, all readiness tests |
 | Review fixes (§12.4) in `BleSosBroadcasterTest` | R2: `cancellationFromInputsIsAnInputFailureAndActorSurvives`, `nestedTimeoutInsideInputsIsAnInputFailureAndActorSurvives`, `buildExceptionAtStartReportsErrorKeepsHeartbeatAndRecovers`; R3: `buildFailureWhileLiveKeepsOldBytesAndIsNotPermanent`, `buildFailureIsClearedByTheNextSuccessfulDataOp`; R4: `oversizedPacketIsPermanentDataTooLargeWithoutAndroidCall`, `packetOfExactly31BytesIsSentToAndroid`, `illegalArgumentFrom{Start,ParamsDuringPhaseChange,SetData}…Transient`; R5: `illegalStateWhileRadioOnIsTransientNotBluetoothOff`, `unknownRadioReadAtStartStillAttempts`, `radioNotOnWhileReadIsUnknownWaitsForOn`; R6: `firstTransientErrorAfterLongPermissionRunStartsTheLadderAt5s`; R7: `setDroppedRightAfterEachStartEscalatesTheLadder`, `setLostAfterAMinuteOnAirRestartsTheLadder`; R8: `stopDuringStartLogsStoppedAtOnceWithoutCallback`, `stopOfLiveSetWithoutCallbackLogsStoppedAfterBoundedWait`, `stopCallbackBeforeTheBoundLogsOnceAndCancelsTheWait`, `stopDuringPhaseChangeLogsStoppedOnce`, `everyStopGetsItsOwnStoppedRecordEvenWhenTheyOverlap`; R12: `profileUpdateRacingTheHeartbeatIsNotLabelledAsHeartbeat`, `profileUpdateWhileOffAirIsNotARetryPoint`; R11: `stopDuringEachPhaseChangeStepStopsTheSameSetAndIgnoresLateCallbacks`, `watchdogFiresInEveryOpState`, `phaseTimerDuringStartIsAppliedAfterSuccess`, `phaseTimerDuringDataOpRunsAfterTheDataOp`, `phaseChangeAlwaysKeepsHighTxPower`, `syncFailureOfDisableTearsDownAndFollowsLadder`, `btOffDuringPhaseChangeThenOnRecreatesWithCurrentPhase`, `ensureWithDifferentSeq…`, `lowBatteryLatchHoldsBetween31And35Percent`, `lowBatteryLatchIsNotCarriedAcrossARestore` |
 | `BroadcastWakeLockTest` (R1 b) | held while a start, each phase-change step, a data update, a retry or a recovery start is in flight, and while inputs are read; released on success, sync failure, callback failure, watchdog, stop, stale callback and BT off; held from the heartbeat tick to its `Update` and that update's op (F1), released on stop / a new session while waiting, and after 10 s with no update the next command acquires again; every acquire ≤ 10 s and no hold interval > 10 s (the fake lock expires like Android's timed lock); a throwing lock never stops broadcasting |
+| `BroadcastWakeAlarmTest` (Q3 follow-up, §12.5) | the alarm is set at session start for `min(heartbeat, phase)` (both orders, no phase after 10 min, degraded 30 s heartbeat); re-set after each heartbeat and the phase change, and only when the due time changes; never for the retry ladder or the op watchdog; a delivery with the clock advanced but the ticker asleep fires the due heartbeat (logged `alarm wake late=`, JSONL `late`) and the phase once, not again when the ticker catches up, also when `TimerFired` is already queued or a stale delivery arrives after the ticker fired; a due retry is flushed too; cancelled on stop and on a superseding start, nothing left after stop; the lock is taken in `onReceive`, kept through the F1 round trip and released through `syncWake`, and an op ending before `AlarmWake` is handled does not drop it; a throwing alarm port never stops broadcasting |
 | `LegacyAdvertisementTest` (R11, R4) | every phase: legacy, non-connectable, non-scannable, no TX field, `TX_POWER_HIGH`; data: 0xFFFF only, no name, no TX power; the real packet is 24 bytes; 31-byte boundary |
 | `system/BleAdvertiserRulesTest` (R11) | preflight order and every Q5 / permission branch; SDK exception mapping; generation table pruning at 16 and same-callback removal |
 | `ControllerBroadcasterIntegrationTest` (R11.4) | real `StandbySosController` + real `BleSosBroadcaster` wired like `StandbyModule`: countdown expiry goes on air with no instant without a wake lock (R1); the countdown lock is released on failure too; heartbeat round trip (persisted seq, in-place data, `hb` label); Q2 (c) + R9 BT toggle while the host is down; host start while off air; `StopSos` |
@@ -1107,6 +1121,15 @@ Log file: `adb shell run-as com.connect.mobile cat files/broadcast_log.jsonl`.
    - `update` records about every 5 min;
    - record `late` for each.
    - If any `late` > 120 000 ms, report it for Q3.
+   - **Re-run after the §12.5 alarm (2026-12-07 result before it: 74 / 14 / 122 / 412 s, phase 41 s late).** Same
+     setup (forced deep idle is the worst case; also try natural Doze, and once with the battery exemption).
+     Expected: every heartbeat arrives (no gap longer than the Android allow-while-idle limit), `late` bounded by
+     that limit: about 4 min per beat with a 9-min limit, up to about 10 min with a 15-min limit, near 0 when
+     the phone is awake. Not "on time": the alarm is inexact even outside Doze. The 10-min phase change can be
+     minutes late when it queues behind a heartbeat alarm. Record per beat: JSONL `update` `late`, logcat
+     `sos broadcast alarm wake late=…ms` (proves the runtime receiver gets the alarm) and `sos heartbeat late=…`,
+     and `adb shell dumpsys alarm | grep -A3 ALARM_WAKE` (one pending `ELAPSED_WAKEUP` alarm of the app while
+     SOS is active, none after stop).
    - Optional with a second phone: the beacon stays visible while the screen is off.
 8. **BT off/on (K5):**
    - quick-settings BT off during SOS → logcat `AdvertisingFailed(BLUETOOTH_OFF)`, the SOS screen shows the error,
@@ -1177,8 +1200,12 @@ Checkpoints (commands run in `connect-mobile/`):
 - **No long wake lock in SosActive (D18).** Only the per-operation broadcaster lock (≤ 10 s, also across the
   heartbeat round trip, re-review F1) and the countdown lock until the first broadcast result exist (§12.4 R1).
   - Heartbeat, phase and retry timers can be late in deep sleep, so battery and duration refresh late.
-  - The beacon itself is believed to continue, because the controller is offloaded **[verify]**.
-  - Measured in step 7; options in Q3.
+  - The beacon itself is believed to continue, because the controller is offloaded (step 7: on air for 30 min of
+    forced deep idle).
+  - Measured in step 7 (late up to 412 s); Q3 follow-up (§12.5): heartbeat and phase now have an inexact
+    allow-while-idle alarm, so their lateness is bounded by Android's per-app limit (about 9 or 15 min in Doze
+    **[verify]**), not removed. The retry ladder and the op watchdog have no alarm (a due retry is fired when the
+    alarm wakes the CPU).
 - **Samsung background limits.**
   - Without the battery exemption, the OS or Samsung "sleeping apps" may kill the process. The sticky restart (about
     1 s on the S24+ [87R §5]) brings back SOS with seq + 1 and a new set.
@@ -1385,3 +1412,60 @@ Checkpoints (commands run in `connect-mobile/`):
 - **R13.** Callbacks on a dedicated `HandlerThread` through the `Handler` overload (§3.3, §4.1.1).
 - **R14.** §7.2 step 5 checks itself through the JSONL `bat` value and has a real-discharge method.
 - **R15.** A failed log rotation truncates the current file, so logging does not stop for the rest of the process.
+
+### 12.5 Q3 follow-up: allow-while-idle alarm (user, 2026-12-07; amends §12.3 Q3 (a), which stays as history)
+- **Evidence (S24+ device test, forced deep idle, unplugged, screen off, no battery exemption, 30 min).** Heartbeats
+  due 12:08:09 … 12:33:09 arrived as 4 coalesced updates with `late` = 73 977 / 14 464 / 121 822 / 412 193 ms; the
+  10-min phase change was 41 s late. Two values exceed the 2-min threshold of §12.3 Q3. `dumpsys power` showed no
+  `connect:*` wake lock events during the forced idle (partial wake locks of non-allowlisted apps are ignored in
+  Doze: the Doze page lists wake locks as ignored [docs-D]). The beacon itself never stopped.
+- **Decision (user):** §11 Q3 option (b), an inexact allow-while-idle alarm. No exact alarm, no new permission, no
+  long wake lock (D18 and R1 unchanged).
+- **Design.**
+  - Port `BroadcastWakeAlarm { schedule(atElapsedMs, onWake); cancel() }` in `BroadcastPorts.kt`, one pending alarm,
+    `schedule` replaces. `onWake` is supplied by the broadcaster, so the lock-and-nudge logic is pure and JVM-tested.
+  - Adapter `system/AndroidBroadcastWakeAlarm`: `setAndAllowWhileIdle(ELAPSED_REALTIME_WAKEUP, at, pi)`;
+    `pi = PendingIntent.getBroadcast(…, Intent(private action).setPackage(packageName),
+    FLAG_IMMUTABLE | FLAG_UPDATE_CURRENT)`; the receiver is registered at runtime with
+    `ContextCompat.registerReceiver(…, RECEIVER_NOT_EXPORTED)` on the first `schedule` and unregistered on
+    `cancel`; every exception is swallowed and logged. `onReceive` (main thread) only calls `onWake`.
+  - `onWake` sets an `alarmWakePending` flag, acquires the existing `BroadcastWakeLock` (≤ 10 s) and sends
+    `Cmd.AlarmWake`. While the flag is set the actor does not release the lock, so a command that ends between
+    `onReceive` and `AlarmWake` cannot let the CPU sleep before the alarm is handled.
+  - Actor: one `syncAlarm()` at the end of every command (before `syncWake()`) and in `endSession`: the alarm is
+    the earliest due time of the armed HEARTBEAT and PHASE timers; none (no session) → cancel; Android is called
+    only when that time changes. `AlarmWake` takes a fresh lock, logs `sos broadcast alarm wake late=<ms>`, and
+    fires every timer whose due time ≤ `elapsedRealtime` (in due order) through `onTimer` with its current
+    token, cancelling its ticker job; a ticker that catches up later, or a `TimerFired` already queued, has a
+    stale token and is dropped. The lock is released by `syncWake` (or kept for the F1 heartbeat round trip).
+  - The degraded 30 s heartbeat also gets the alarm; Android throttles it in Doze.
+  - Wiring: `StandbyModule` passes `AndroidBroadcastWakeAlarm(appContext, log)`.
+- **Android facts used.**
+  - [docs-A] `AlarmManager.setAndAllowWhileIdle`: "not more than about every minute" in normal operation; in
+    low-power idle "such as 15 minutes"; after dispatch the app is added to the temporary power exemption list
+    for about 10 s so it can take wake locks — verified in the docs (developer.android.com/reference/android/app/AlarmManager,
+    read 2026-12-07). The 10 s matches the broadcaster's ≤ 10 s lock.
+  - [docs-D] Doze page: allow-while-idle alarms fire "once per nine minutes, per app" at most; wake locks are
+    ignored in Doze — docs (developer.android.com/training/monitoring-device-state/doze-standby). The two pages give
+    9 vs 15 min; which applies on Android 16 / One UI is **[verify on device, step 7 re-run]**.
+  - [docs-S] Schedule-alarms page: `setAndAllowWhileIdle` never fires before the trigger time; it is always
+    batchable (docs-A), so it is not "on time" outside Doze either.
+  - No permission: `SCHEDULE_EXACT_ALARM` applies only to exact alarms (docs-A) — docs. `set*` with the same
+    PendingIntent replaces the earlier alarm (filterEquals), `cancel(pi)` removes it (docs-A).
+  - **[unverified]** The per-app quota constants in current AOSP `AlarmManagerService`, whether other
+    allow-while-idle alarms of the app (e.g. inside WorkManager) share the quota, and whether apps with the
+    battery exemption get a much shorter limit (older AOSP used a short limit for power-save-allowlisted apps).
+  - **[unverified]** A PendingIntent broadcast sent by AlarmManager reaches a `RECEIVER_NOT_EXPORTED` runtime
+    receiver (it is sent with the app's own identity). Device check: the `alarm wake late=` logcat line.
+- **Not covered.** The K5 retry ladder (5 s / 15 s / 60 s), the op watchdog and the stop-confirm wait have no
+  alarm; they still fire at the next CPU wake (a due retry or watchdog is also fired when an `AlarmWake` arrives).
+  After process death a pending alarm may still be delivered, but there is no receiver (runtime-only), so it is
+  dropped; the restore's `start()` sets a new one with the same PendingIntent, which replaces it. Force stop and
+  reboot clear alarms.
+- **Expected effect.** In deep Doze the heartbeat cadence becomes the Android limit (about 9 min, or 15 min)
+  instead of "next unrelated CPU wake": `late` about 4 min (or 10 min) per beat rather than unbounded; the phase
+  change can wait behind a heartbeat alarm. Re-measure in §7.2 step 7.
+- **K7 / scope.** No manifest, permission, catalog or build change: the alarm is inexact (no
+  `SCHEDULE_EXACT_ALARM`, which `ManifestComponentsTest` forbids) and the receiver is runtime-only. Files:
+  `BroadcastPorts.kt`, `BleSosBroadcaster.kt`, `system/AndroidBroadcastWakeAlarm.kt` (new), `StandbyModule.kt`,
+  tests `BroadcastTestDoubles.kt`, `BroadcastWakeAlarmTest.kt` (new); all Eren's.
