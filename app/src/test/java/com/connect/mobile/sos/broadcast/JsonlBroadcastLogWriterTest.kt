@@ -93,7 +93,9 @@ class JsonlBroadcastLogWriterTest {
         val dir = tmp.newFolder()
         // Günlük yolu bir klasörse her açma IOException verir.
         assertTrue(current(dir).mkdir())
-        val w = writer(dir)
+        // Sınır büyük tutulur: klasörün length()'i dosya sistemine bağlı (tmpfs 40, ext4 4096 bayt); küçük
+        // sınırda ext4'te döndürme klasörü `.1` yapıp yazmayı başarılı kılardı ve hata oluşmazdı.
+        val w = writer(dir, cap = JsonlBroadcastLogWriter.MAX_BYTES)
         w.append(line(1))
         runCurrent()
         assertTrue(logs.any { it.startsWith("broadcast log write failed") })
