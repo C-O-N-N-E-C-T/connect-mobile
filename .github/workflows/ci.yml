@@ -1,0 +1,68 @@
+name: CI
+
+# OSP-94 (VCTL-1, VCTL-3): every PR to main runs the JVM unit tests (testDebugUnitTest).
+# No local.properties exists in CI: app/build.gradle.kts falls back to environment variables.
+# Instrumented (emulator/device) tests stay out of CI by decision; run them locally with
+# ./gradlew connectedDebugAndroidTest.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  unit-tests:
+    name: unit-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Debug builds use the fake OSP-60 backend. SUPABASE_URL / SUPABASE_ANON_KEY / API_BASE_URL are
+      # deliberately unset ("" in BuildConfig); JVM unit tests do not need them. No secrets.
+      CONNECT_FAKE_BACKEND: "true"
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Assert there is no local.properties (CI uses environment variables only)
+        run: test ! -e local.properties
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle (wrapper validation + dependency cache)
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Install Android SDK platform 37 and build-tools 37.0.0
+        run: |
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: JVM unit tests (debug variant)
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Upload unit test report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: testDebugUnitTest-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7
