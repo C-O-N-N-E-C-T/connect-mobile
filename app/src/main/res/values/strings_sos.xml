@@ -5,7 +5,6 @@
     <string name="sos_notification_listener_label">CONNECT earthquake alerts</string>
 
     <string name="victim_home_title">Victim Mode</string>
-    <string name="victim_home_placeholder">Profile, readiness checklist and SOS screens will be added here.</string>
     <string name="victim_sos_state">SOS status: %1$s</string>
     <string name="victim_change_mode_blocked">To change mode, first stop the SOS and turn off standby.</string>
     <!-- OSP-92 (#7): tek dokunuşlu manuel SOS. -->

@@ -34,18 +34,24 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -79,6 +85,15 @@ private const val PAGE_COUNT = 3
 /** Compose testlerinin sayfa kaydırmasını bulması için etiket. */
 const val PROFILE_PAGER_TAG = "profile_pager"
 
+/** Kişi sayısı değerinin test etiketi (ekrandaki başka "1" metinleriyle karışmasın). */
+const val PROFILE_HEADCOUNT_TAG = "profile_headcount_value"
+
+/** Profil okunana kadar false: tüm düzenleme kontrolleri pasif görünür ve dokunuşa kapalıdır. */
+private val LocalEditable = compositionLocalOf { true }
+
+/** Hata uyarısı belirince TalkBack okur (ör. anahtar kayıt hatasıyla geri döndüğünde nedeni duyulur). */
+private val AnnouncedBanner = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+
 /**
  * OSP-91 (E1): afetzede profili ve rıza ekranı. Ana ekrandaki "Profil ve rıza" kutusuyla açılır.
  *
@@ -94,7 +109,10 @@ fun VictimProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     val profile by viewModel.profile.collectAsStateWithLifecycle()
-    val storageError by viewModel.storageError.collectAsStateWithLifecycle()
+    val loaded by viewModel.loaded.collectAsStateWithLifecycle()
+    val loadFailed by viewModel.loadFailed.collectAsStateWithLifecycle()
+    val saveFailed by viewModel.saveFailed.collectAsStateWithLifecycle()
+    val deleteFailed by viewModel.deleteFailed.collectAsStateWithLifecycle()
     var confirm by remember { mutableStateOf<ProfileConfirm?>(null) }
     val pagerState = rememberPagerState(pageCount = { PAGE_COUNT })
 
@@ -145,22 +163,37 @@ fun VictimProfileScreen(
                     textAlign = TextAlign.Center,
                 )
                 // Okuma/yazma hatası (ör. şifreleme anahtarı): uygulama çökmez, kullanıcı bilgilendirilir.
-                if (storageError) ErrorBanner(text = stringResource(R.string.profile_storage_error))
+                // Uyarılar sonraki başarılı okuma/kayıtta kendiliğinden kapanır.
+                if (loadFailed) {
+                    ErrorBanner(text = stringResource(R.string.profile_load_error), modifier = AnnouncedBanner)
+                    ConnectSecondaryButton(text = stringResource(R.string.profile_retry), onClick = viewModel::retryLoad)
+                } else if (saveFailed) {
+                    ErrorBanner(text = stringResource(R.string.profile_save_error), modifier = AnnouncedBanner)
+                }
+                // KVKK: silme başarısızsa okuma hatası uyarısı açıkken de gösterilir; kullanıcı silindiğini sanmamalı.
+                if (deleteFailed) ErrorBanner(text = stringResource(R.string.profile_delete_error), modifier = AnnouncedBanner)
 
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag(PROFILE_PAGER_TAG),
                     verticalAlignment = Alignment.Top,
                 ) { page ->
-                    Column(
-                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        when (page) {
-                            0 -> GeneralPage(profile = profile, viewModel = viewModel)
-                            1 -> SharingPage(profile = profile, viewModel = viewModel)
-                            else -> ConsentPage(onWithdraw = { confirm = ProfileConfirm.WITHDRAW }, onDelete = { confirm = ProfileConfirm.DELETE })
+                    CompositionLocalProvider(LocalEditable provides loaded) {
+                        Column(
+                            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            when (page) {
+                                0 -> GeneralPage(profile = profile, viewModel = viewModel)
+                                1 -> SharingPage(profile = profile, viewModel = viewModel)
+                                else -> ConsentPage(
+                                    // KVKK silme hakkı: okunamayan kayıt da silinebilir.
+                                    deleteEnabled = loaded || loadFailed,
+                                    onWithdraw = { confirm = ProfileConfirm.WITHDRAW },
+                                    onDelete = { confirm = ProfileConfirm.DELETE },
+                                )
+                            }
                         }
                     }
                 }
@@ -220,6 +253,7 @@ private fun GeneralPage(profile: VictimProfile, viewModel: VictimProfileViewMode
         onValueChange = viewModel::setEmergencyContact,
         label = { Text(stringResource(R.string.profile_emergency_contact)) },
         singleLine = true,
+        enabled = LocalEditable.current,
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -311,7 +345,7 @@ private fun SharingPage(profile: VictimProfile, viewModel: VictimProfileViewMode
 }
 
 @Composable
-private fun ConsentPage(onWithdraw: () -> Unit, onDelete: () -> Unit) {
+private fun ConsentPage(deleteEnabled: Boolean, onWithdraw: () -> Unit, onDelete: () -> Unit) {
     SurvivalGuidancePanel()
     Text(
         text = stringResource(R.string.profile_saved_hint),
@@ -320,11 +354,16 @@ private fun ConsentPage(onWithdraw: () -> Unit, onDelete: () -> Unit) {
         textAlign = TextAlign.Center,
     )
 
-    ConnectSecondaryButton(text = stringResource(R.string.profile_withdraw), onClick = onWithdraw)
+    ConnectSecondaryButton(
+        text = stringResource(R.string.profile_withdraw),
+        onClick = onWithdraw,
+        enabled = LocalEditable.current,
+    )
     ConnectSecondaryButton(
         text = stringResource(R.string.profile_delete),
         onClick = onDelete,
         color = ConnectPalette.Danger,
+        enabled = deleteEnabled,
     )
 }
 
@@ -406,7 +445,7 @@ private fun HeadcountStepper(value: Int, onChange: (Int) -> Unit) {
             fontWeight = FontWeight.Bold,
             color = ConnectPalette.Text,
             textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(min = 56.dp),
+            modifier = Modifier.widthIn(min = 56.dp).testTag(PROFILE_HEADCOUNT_TAG),
         )
         StepperButton(
             symbol = "+",
@@ -419,6 +458,7 @@ private fun HeadcountStepper(value: Int, onChange: (Int) -> Unit) {
 
 @Composable
 private fun StepperButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    val enabled = enabled && LocalEditable.current
     Box(
         modifier = Modifier
             .size(48.dp)
@@ -455,6 +495,8 @@ private fun ShareSection(
         )
         SwitchRow(
             label = stringResource(R.string.profile_share_switch),
+            // TalkBack beş anahtarı ayırt edebilsin: "Kan grubunu paylaş" gibi alan adıyla okunur.
+            description = stringResource(R.string.profile_share_field, title),
             checked = shared,
             onCheckedChange = onShareChange,
         )
@@ -463,31 +505,39 @@ private fun ShareSection(
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun SwitchRow(label: String, description: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val enabled = LocalEditable.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .semantics { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(text = label, color = ConnectPalette.Text, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = null)
+        // Görünen kısa "Paylaş" metni TalkBack'te ayrıca okunmaz; satır alan adıyla okunur.
+        Text(
+            text = label,
+            color = if (enabled) ConnectPalette.Text else ConnectPalette.TextMuted,
+            modifier = Modifier.weight(1f).clearAndSetSemantics { },
+        )
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
 @Composable
 private fun CheckRow(label: String, checked: Boolean, onToggle: () -> Unit) {
+    val enabled = LocalEditable.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .toggleable(value = checked, role = Role.Checkbox, onValueChange = { onToggle() }),
+            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() }),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = checked, onCheckedChange = null)
-        Text(text = label, color = ConnectPalette.Text)
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        Text(text = label, color = if (enabled) ConnectPalette.Text else ConnectPalette.TextMuted)
     }
 }
 
@@ -514,9 +564,11 @@ private fun <T> ChoiceGrid(options: List<Pair<T?, String>>, selected: T?, onSele
 @Composable
 private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(12.dp)
+    val enabled = LocalEditable.current
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
+            .alpha(if (enabled) 1f else 0.5f)
             .clip(shape)
             .background(if (selected) ConnectPalette.Primary.copy(alpha = 0.1f) else Color.White)
             .border(
@@ -524,7 +576,7 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit, mo
                 color = if (selected) ConnectPalette.Primary else ConnectPalette.ControlBorder,
                 shape = shape,
             )
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {

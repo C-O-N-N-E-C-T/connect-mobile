@@ -62,13 +62,20 @@ fun ConnectSecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     color: Color = ConnectPalette.Primary,
+    enabled: Boolean = true,
 ) {
     OutlinedButton(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().heightIn(min = ButtonMinHeight),
+        enabled = enabled,
         shape = ButtonShape,
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = color),
-        border = BorderStroke(1.dp, ConnectPalette.ControlBorder),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.White,
+            contentColor = color,
+            disabledContainerColor = Color.White,
+            disabledContentColor = ConnectPalette.TextMuted,
+        ),
+        border = BorderStroke(1.dp, if (enabled) ConnectPalette.ControlBorder else ConnectPalette.Divider),
         contentPadding = ButtonPadding,
     ) {
         Text(text = text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)

@@ -199,46 +199,228 @@ class VictimProfileViewModelTest {
         assertEquals(saved, stored)
     }
 
-    /** Şifreleme anahtarı ya da disk hatası uygulamayı çökertmez; hata durumu açılır, bildirim gitmez. */
-    @Test fun writeFailureDoesNotCrashAndDoesNotNotify() = runTest(dispatcher) {
-        val sos = RecordingSos(active)
-        val store = object : VictimProfileStore {
-            override suspend fun read(): VictimProfile? = null
-            override suspend fun write(profile: VictimProfile) = throw GeneralSecurityException("keystore busy")
-            override suspend fun clear() = throw IOException("disk")
+    /** Okuma/yazma hatası enjekte edilebilen sahte depo. */
+    private class FlakyStore(var stored: VictimProfile? = null) : VictimProfileStore {
+        var failReads = false
+        var failWrites = false
+        var writes = 0
+        var clears = 0
+        override suspend fun read(): VictimProfile? {
+            if (failReads) throw GeneralSecurityException("key invalidated")
+            return stored
         }
+        override suspend fun write(profile: VictimProfile) {
+            if (failWrites) throw GeneralSecurityException("keystore busy")
+            writes++
+            stored = profile
+        }
+        override suspend fun clear() {
+            if (failWrites) throw IOException("disk")
+            clears++
+            stored = null
+        }
+    }
+
+    /**
+     * Team lead (R5): kayıt başarısız olursa ekran yanlış bilgi göstermemeli, son kaydedilen hâline dönmeli; hata
+     * uyarısı açılır, bildirim gitmez. Aynı değişiklik yeniden yapılabilmeli (R5) ve başarılı kayıtta uyarı
+     * kapanmalı (R7).
+     */
+    @Test fun writeFailureRevertsTheScreenAndTheSameChangeCanBeRetried() = runTest(dispatcher) {
+        val sos = RecordingSos(active)
+        val store = FlakyStore(VictimProfile(headcount = 2))
         val vm = VictimProfileViewModel(store, sos)
         advanceUntilIdle()
 
-        vm.setShare(ShareField.BLOOD_TYPE, true)
+        store.failWrites = true
+        vm.setHeadcount(3)
+        assertEquals(3, vm.profile.value.headcount)
         advanceUntilIdle()
 
-        assertTrue(vm.storageError.value)
+        assertEquals("ekran diskteki kayda dönmeli", 2, vm.profile.value.headcount)
+        assertTrue(vm.saveFailed.value)
         assertTrue(sos.events.isEmpty())
+
+        store.failWrites = false
+        vm.setHeadcount(3)
+        advanceUntilIdle()
+
+        assertEquals(3, vm.profile.value.headcount)
+        assertEquals(3, store.stored?.headcount)
+        assertFalse("başarılı kayıttan sonra uyarı kapanmalı", vm.saveFailed.value)
+        assertEquals(listOf<SosEvent>(SosEvent.ProfileChanged), sos.events)
     }
 
-    /** Okunamayan kayıt üzerine yazılmaz: düzenleme, geri çekme ve silme hiçbir şey yazmaz. */
-    @Test fun readFailureBlocksEditsSoTheRecordIsNotOverwritten() = runTest(dispatcher) {
-        var writes = 0
+    /** Silme başarısız olursa ekran varsayılanı göstermemeli; kayıtlı profil geri gelir. */
+    @Test fun deleteFailureRestoresTheSavedProfile() = runTest(dispatcher) {
+        val saved = VictimProfile(headcount = 5, bloodType = BloodType.O_NEG)
+        val store = FlakyStore(saved)
+        val vm = VictimProfileViewModel(store, RecordingSos(active))
+        advanceUntilIdle()
+
+        store.failWrites = true
+        vm.deleteProfile()
+        advanceUntilIdle()
+
+        assertEquals(saved, vm.profile.value)
+        assertTrue(vm.deleteFailed.value)
+    }
+
+    /** Başarısız yazmanın ardından sıradaki yazma başarılıysa ekran o son değeri korur (araya geri dönüş yok). */
+    @Test fun aLaterSuccessfulWriteKeepsTheLatestValue() = runTest(dispatcher) {
+        var calls = 0
+        var stored: VictimProfile? = null
         val store = object : VictimProfileStore {
-            override suspend fun read(): VictimProfile? = throw GeneralSecurityException("key invalidated")
+            override suspend fun read(): VictimProfile? = stored
             override suspend fun write(profile: VictimProfile) {
-                writes++
+                if (calls++ == 0) throw IOException("disk")
+                stored = profile
             }
             override suspend fun clear() {
-                writes++
+                stored = null
             }
         }
         val vm = VictimProfileViewModel(store, RecordingSos())
         advanceUntilIdle()
-        assertTrue(vm.storageError.value)
+
+        vm.setHeadcount(2)
+        vm.setHeadcount(3)
+        advanceUntilIdle()
+
+        assertEquals(3, vm.profile.value.headcount)
+        assertEquals(3, stored?.headcount)
+        assertFalse(vm.saveFailed.value)
+    }
+
+    /** Başarılı kayıttan sonra gelen başarısız kayıt, ekranı son BAŞARILI değere döndürür. */
+    @Test fun aFailedWriteAfterASuccessfulOneRevertsToTheLastSuccess() = runTest(dispatcher) {
+        val store = FlakyStore()
+        val vm = VictimProfileViewModel(store, RecordingSos())
+        advanceUntilIdle()
+
+        vm.setHeadcount(2)
+        advanceUntilIdle()
+        store.failWrites = true
+        vm.setHeadcount(3)
+        advanceUntilIdle()
+
+        assertEquals(2, vm.profile.value.headcount)
+        assertEquals(2, store.stored?.headcount)
+        assertTrue(vm.saveFailed.value)
+    }
+
+    /**
+     * KVKK: okuma hatasındayken silme de başarısız olursa bu, okuma uyarısının arkasında saklanmaz; ayrı
+     * [VictimProfileViewModel.deleteFailed] açılır, SOS'a bildirim gitmez. Başarılı silmede kapanır.
+     */
+    @Test fun deleteFailureIsReportedEvenWhileTheReadErrorIsShown() = runTest(dispatcher) {
+        val sos = RecordingSos(active)
+        val store = FlakyStore(VictimProfile(headcount = 4)).apply {
+            failReads = true
+            failWrites = true
+        }
+        val vm = VictimProfileViewModel(store, sos)
+        advanceUntilIdle()
+
+        vm.deleteProfile()
+        advanceUntilIdle()
+
+        assertTrue(vm.deleteFailed.value)
+        assertTrue(vm.loadFailed.value)
+        assertFalse(vm.saveFailed.value)
+        assertTrue(sos.events.isEmpty())
+
+        store.failWrites = false
+        vm.deleteProfile()
+        advanceUntilIdle()
+        assertFalse(vm.deleteFailed.value)
+        assertNull(store.stored)
+    }
+
+    /** Tekrar okuma sürerken silme isteği kabul edilmez ve ekran da silmeyi pasif gösterir (loadFailed false). */
+    @Test fun whileRetryingTheReadDeleteIsDisabled() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var failing = true
+        var clears = 0
+        val store = object : VictimProfileStore {
+            override suspend fun read(): VictimProfile? {
+                if (failing) throw IOException("busy")
+                gate.await()
+                return VictimProfile(headcount = 6)
+            }
+            override suspend fun write(profile: VictimProfile) = Unit
+            override suspend fun clear() {
+                clears++
+            }
+        }
+        val vm = VictimProfileViewModel(store, RecordingSos())
+        advanceUntilIdle()
+        assertTrue(vm.loadFailed.value)
+
+        failing = false
+        vm.retryLoad()
+        runCurrent()
+        assertFalse("okuma sürerken silme düğmesi pasif olmalı", vm.loadFailed.value || vm.loaded.value)
+        vm.deleteProfile()
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(0, clears)
+        assertEquals(6, vm.profile.value.headcount)
+    }
+
+    /** Okunamayan kayıt üzerine yazılmaz: düzenleme ve geri çekme hiçbir şey yazmaz. */
+    @Test fun readFailureBlocksEditsSoTheRecordIsNotOverwritten() = runTest(dispatcher) {
+        val store = FlakyStore(VictimProfile(headcount = 4)).apply { failReads = true }
+        val vm = VictimProfileViewModel(store, RecordingSos())
+        advanceUntilIdle()
+        assertTrue(vm.loadFailed.value)
         assertFalse(vm.loaded.value)
 
         vm.setHeadcount(4)
         vm.withdrawConsents()
+        advanceUntilIdle()
+        assertEquals(0, store.writes)
+        assertEquals(0, store.clears)
+    }
+
+    /** Team lead (R6/R7): okuma hatasından sonra "Tekrar dene" profili yükler, uyarı kapanır, düzenleme açılır. */
+    @Test fun retryLoadAfterReadFailureLoadsTheProfileAndClearsTheError() = runTest(dispatcher) {
+        val saved = VictimProfile(headcount = 4, bloodType = BloodType.B_NEG)
+        val store = FlakyStore(saved).apply { failReads = true }
+        val vm = VictimProfileViewModel(store, RecordingSos())
+        advanceUntilIdle()
+        assertTrue(vm.loadFailed.value)
+
+        store.failReads = false
+        vm.retryLoad()
+        advanceUntilIdle()
+
+        assertTrue(vm.loaded.value)
+        assertFalse(vm.loadFailed.value)
+        assertEquals(saved, vm.profile.value)
+
+        vm.setHeadcount(5)
+        advanceUntilIdle()
+        assertEquals(5, store.stored?.headcount)
+    }
+
+    /** KVKK silme hakkı: okunamayan kayıt da silinebilir; silindikten sonra SOS bilgilendirilir, düzenleme açılır. */
+    @Test fun deleteIsAllowedAfterReadFailure() = runTest(dispatcher) {
+        val sos = RecordingSos(active)
+        val store = FlakyStore(VictimProfile(headcount = 4)).apply { failReads = true }
+        val vm = VictimProfileViewModel(store, sos)
+        advanceUntilIdle()
+
         vm.deleteProfile()
         advanceUntilIdle()
-        assertEquals(0, writes)
+
+        assertEquals(1, store.clears)
+        assertNull(store.stored)
+        assertEquals(VictimProfile.DEFAULT, vm.profile.value)
+        assertTrue(vm.loaded.value)
+        assertFalse(vm.loadFailed.value)
+        assertEquals(listOf<SosEvent>(SosEvent.ProfileChanged), sos.events)
     }
 
     @Test fun deleteProfileClearsStoreAndResetsToDefaults() = runTest(dispatcher) {

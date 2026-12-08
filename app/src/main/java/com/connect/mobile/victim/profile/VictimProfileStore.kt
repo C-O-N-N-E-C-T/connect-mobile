@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import java.io.File
+import java.io.IOException
 
 /** Afetzede profilinin kalıcı deposu. Silme, geri çekme ve güncelleme bu arayüz üzerinden yapılır. */
 interface VictimProfileStore {
@@ -35,9 +36,19 @@ interface VictimProfileStore {
  * "değer var" anahtarın varlığıyla ayrılır. Rıza bitleri ayrı tutulur: rıza açık ama değer boşsa bile doğru
  * temsil edilir. Dosya ilk kurulumda yoktur; bozuk dosya boş sayılır (ReplaceFileCorruptionHandler).
  */
-class DataStoreVictimProfileStore(private val dataStore: DataStore<Preferences>) : VictimProfileStore {
+class DataStoreVictimProfileStore(
+    private val dataStore: DataStore<Preferences>,
+    private val produceFile: (() -> File)? = null,
+) : VictimProfileStore {
+
+    /**
+     * Şifreli silme başarısız olup dosya doğrudan silindiğinde true. DataStore'un bellekteki eski kopyası
+     * bu durumda geri dönmesin (ör. yayıncı okurken) diye sonraki başarılı yazmaya kadar okuma "kayıt yok" döner.
+     */
+    @Volatile private var wipedOutsideDataStore = false
 
     override suspend fun read(): VictimProfile? {
+        if (wipedOutsideDataStore) return null
         val p = dataStore.data.first()
         val headcount = p[HEADCOUNT] ?: return null
         val shareBits = p[SHARE_BITS] ?: 0
@@ -70,10 +81,24 @@ class DataStoreVictimProfileStore(private val dataStore: DataStore<Preferences>)
             p[EMERGENCY_CONTACT] = profile.emergencyContact
             p[SHARE_BITS] = shareBits(profile.share)
         }
+        // Yazma her anahtarı baştan belirler; DataStore'daki eski kopyadan veri sızmaz.
+        wipedOutsideDataStore = false
     }
 
+    /**
+     * KVKK silme hakkı. Önce şifreli DataStore üzerinden silinir. Bu, mevcut dosyanın şifresini çözmeyi ve
+     * yeniden şifrelemeyi gerektirir; Keystore geçici hatasında (IOException) başarısız olur. O durumda okunamayan
+     * dosya doğrudan silinir. Dosya da silinemezse hata çağırana iletilir (ekran "silinemedi" gösterir).
+     */
     override suspend fun clear() {
-        dataStore.edit { it.clear() }
+        try {
+            dataStore.edit { it.clear() }
+            wipedOutsideDataStore = false
+        } catch (e: IOException) {
+            val file = produceFile?.invoke() ?: throw e
+            if (file.exists() && !file.delete()) throw e
+            wipedOutsideDataStore = true
+        }
     }
 
     private fun shareBits(s: ShareSettings): Int {
@@ -111,7 +136,7 @@ class DataStoreVictimProfileStore(private val dataStore: DataStore<Preferences>)
             aeadSupplier: AeadSupplier,
             scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
         ): DataStoreVictimProfileStore = DataStoreVictimProfileStore(
-            PreferenceDataStoreFactory.create(
+            dataStore = PreferenceDataStoreFactory.create(
                 storage = FileStorage(
                     serializer = EncryptedPreferencesSerializer(aeadSupplier, ASSOCIATED_DATA),
                     produceFile = produceFile,
@@ -119,6 +144,7 @@ class DataStoreVictimProfileStore(private val dataStore: DataStore<Preferences>)
                 corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
                 scope = scope,
             ),
+            produceFile = produceFile,
         )
     }
 }

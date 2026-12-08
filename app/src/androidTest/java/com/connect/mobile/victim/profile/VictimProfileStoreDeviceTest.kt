@@ -19,9 +19,12 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
+import java.security.ProviderException
 import java.util.UUID
 import kotlin.random.Random
 
@@ -41,10 +44,45 @@ class VictimProfileStoreDeviceTest {
     private val jobs = mutableListOf<Job>()
 
     /** Aynı dosya için aynı anda tek DataStore olmalı; yeniden açmadan önce [closeAll] çağrılır. */
-    private fun open(): DataStoreVictimProfileStore {
+    private fun open(supplier: AeadSupplier = aead): DataStoreVictimProfileStore {
         val job = SupervisorJob()
         jobs += job
-        return DataStoreVictimProfileStore.create({ file }, aead, CoroutineScope(Dispatchers.IO + job))
+        return DataStoreVictimProfileStore.create({ file }, supplier, CoroutineScope(Dispatchers.IO + job))
+    }
+
+    /** Keystore geçici hatası (ör. kilit ekranı/donanım meşgul): okuma ve yazma IOException olur. */
+    private val busyKeystore = AeadSupplier { throw ProviderException("keystore busy") }
+
+    /**
+     * R6 / KVKK: profil okunamıyorken (Keystore geçici hatası) silme yine de çalışmalı. Şifreli silme yeniden
+     * şifreleme gerektirdiği için başarısız olur; depo okunamayan dosyayı doğrudan siler.
+     */
+    @Test fun clearWorksEvenWhenTheProfileCannotBeDecrypted() = runBlocking {
+        open().write(VictimProfile(headcount = 2, bloodType = BloodType.AB_POS, share = ShareSettings(bloodType = true)))
+        closeAll()
+
+        val store = open(busyKeystore)
+        val readError = runCatching { store.read() }.exceptionOrNull()
+        assertTrue("okuma hata vermeli: $readError", readError is IOException)
+
+        store.clear()
+
+        assertFalse("şifreli dosya diskten silinmeli", file.exists())
+        assertNull(store.read())
+        closeAll()
+        assertNull(open().read())
+    }
+
+    /** Silinen dosyadan sonra yeni profil normal yazılır ve eski veriden hiçbir şey taşınmaz. */
+    @Test fun writeAfterForcedClearStartsFromAnEmptyProfile() = runBlocking {
+        val store = open()
+        store.write(VictimProfile(headcount = 5, bloodType = BloodType.O_NEG, share = ShareSettings(bloodType = true)))
+        assertEquals(5, store.read()?.headcount)
+        file.delete() // dosyanın DataStore dışında silinmesi (zorunlu silme yolu) ile aynı durum
+        store.write(VictimProfile(headcount = 1))
+        closeAll()
+
+        assertEquals(VictimProfile(headcount = 1), open().read())
     }
 
     private fun closeAll() = runBlocking {

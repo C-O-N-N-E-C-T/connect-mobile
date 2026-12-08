@@ -53,5 +53,9 @@
     <string name="profile_page_sharing">Paylaşım seçenekleri</string>
     <string name="profile_page_consent">Rıza ve güvenlik</string>
     <string name="profile_page_indicator">Sayfa %1$d / %2$d</string>
-    <string name="profile_storage_error">Profiliniz okunamadı ya da kaydedilemedi. Değişiklikleriniz korunmamış olabilir; yeniden deneyin.</string>
+    <string name="profile_load_error">Kayıtlı profiliniz okunamadı. Üzerine yazılmasın diye düzenleme kapatıldı. Yeniden deneyebilir ya da profili silebilirsiniz.</string>
+    <string name="profile_save_error">Son değişikliğiniz kaydedilemedi. Ekranda kayıtlı profiliniz gösteriliyor; değişikliği yeniden yapın.</string>
+    <string name="profile_delete_error">Profiliniz silinemedi; bilgiler hâlâ bu cihazda. Lütfen yeniden deneyin.</string>
+    <string name="profile_retry">Tekrar dene</string>
+    <string name="profile_share_field">Paylaş: %1$s</string>
 </resources>

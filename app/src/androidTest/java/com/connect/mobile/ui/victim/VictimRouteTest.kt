@@ -111,6 +111,15 @@ class VictimRouteTest {
         composeTestRule.onNodeWithText(text(R.string.readiness_intro)).assertExists()
     }
 
+    /** OSP-91 S5 (FR-V-03): Çök-Kapan-Tutun rehberi kurulumda, yani hazırlık kontrol listesinde de görünür. */
+    @Test fun survivalGuidanceIsShownInTheReadinessChecklist() {
+        openChecklistInStandby()
+
+        composeTestRule.onNodeWithText(text(R.string.profile_survival_title)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.profile_survival_drop)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.profile_survival_hold_desc)).performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun countdownReplacesTheChecklistAndImOkReturnsHome() {
         openChecklistInStandby()
 

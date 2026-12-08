@@ -53,5 +53,9 @@
     <string name="profile_page_sharing">Sharing options</string>
     <string name="profile_page_consent">Consent and safety</string>
     <string name="profile_page_indicator">Page %1$d of %2$d</string>
-    <string name="profile_storage_error">Your profile could not be read or saved. Your changes may not be kept; try again.</string>
+    <string name="profile_load_error">Your saved profile could not be read. Editing is paused so it is not overwritten. You can try again or delete the profile.</string>
+    <string name="profile_save_error">Your last change could not be saved. The screen shows your saved profile; please make the change again.</string>
+    <string name="profile_delete_error">Your profile could not be deleted. It is still on this device; please try again.</string>
+    <string name="profile_retry">Try again</string>
+    <string name="profile_share_field">Share: %1$s</string>
 </resources>
