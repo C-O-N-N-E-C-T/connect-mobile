@@ -10,18 +10,26 @@ import com.connect.mobile.protocol.Gender
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sos.SosEvent
 import com.connect.mobile.sos.SosState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Paylaşım anahtarlarının hangisinin değiştiğini belirtir. */
 enum class ShareField { BLOOD_TYPE, AGE_GROUP, GENDER, ALLERGIES, CHRONIC }
 
 /**
- * OSP-91: profil ekranının durumu ve eylemleri. Her değişiklik hemen depoya yazılır. SOS aktifken yapılan
- * değişiklik (ve geri çekme/silme) [SosEvent.ProfileChanged] olarak nöbetçi kontrolcüsüne bildirilir;
- * böylece bir sonraki paket kaldırılan alanları sıfırlar ve seqNum artar (K2).
+ * OSP-91: profil ekranının durumu ve eylemleri. Her değişiklik hemen depoya yazılır.
+ *
+ * SOS aktifken yayına giden içerik (kişi sayısı ya da rıza verilmiş sağlık alanları) değişirse, yazma bittikten
+ * SONRA [SosEvent.ProfileChanged] gönderilir; yayıncı yeni seq'in paketini o anda depodan okur (OSP-88). Yayına
+ * girmeyen değişiklikler (ör. acil durum kişisi) bildirim üretmez, seq boşuna artmaz.
+ *
+ * Hatalar: okuma ya da yazma hatası (ör. şifreleme anahtarı) uygulamayı çökertmez; [storageError] true olur.
+ * Okuma başarısızsa kayıtlı profilin üzerine yazılmasın diye düzenleme kapalı kalır.
  */
 class VictimProfileViewModel(
     private val store: VictimProfileStore,
@@ -31,9 +39,27 @@ class VictimProfileViewModel(
     private val _profile = MutableStateFlow(VictimProfile.DEFAULT)
     val profile: StateFlow<VictimProfile> = _profile.asStateFlow()
 
+    private val _loaded = MutableStateFlow(false)
+
+    /** Diskteki profil okunana kadar false. Bu sürede yapılan değişiklikler yok sayılır (kayıt boş profille ezilmesin). */
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
+    private val _storageError = MutableStateFlow(false)
+
+    /** Profil okunamadı ya da kaydedilemedi; ekran uyarı gösterir. */
+    val storageError: StateFlow<Boolean> = _storageError.asStateFlow()
+
     init {
         viewModelScope.launch {
-            _profile.value = store.read() ?: VictimProfile.DEFAULT
+            try {
+                _profile.value = store.read() ?: VictimProfile.DEFAULT
+                _loaded.value = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Okunamayan kaydın üzerine yazılmaz: loaded false kalır, düzenleme kapalıdır.
+                _storageError.value = true
+            }
         }
     }
 
@@ -78,33 +104,47 @@ class VictimProfileViewModel(
     }
 
     /** Rıza geri çekme: paylaşılan sağlık verileri yerelden silinir, kişi sayısı korunur. */
-    fun withdrawConsents() {
-        val next = _profile.value.withdrawConsents()
-        _profile.value = next
-        persistThenNotify { store.write(next) }
-    }
+    fun withdrawConsents() = update { it.withdrawConsents() }
 
     /** Profili tamamen sil: yerel kayıt silinir, ekran varsayılana döner. */
     fun deleteProfile() {
+        if (!_loaded.value) return
+        val before = _profile.value
         _profile.value = VictimProfile.DEFAULT
-        persistThenNotify { store.clear() }
+        persistThenNotify(before, VictimProfile.DEFAULT) { store.clear() }
     }
 
     private fun update(transform: (VictimProfile) -> VictimProfile) {
-        val next = transform(_profile.value)
+        if (!_loaded.value) return
+        val before = _profile.value
+        val next = transform(before)
+        if (next == before) return
         _profile.value = next
-        persistThenNotify { store.write(next) }
+        persistThenNotify(before, next) { store.write(next) }
     }
 
     /**
-     * Önce depoya yaz, SONRA SOS kontrolcüsüne bildir. Yayıncı her yeni seq için paketi bir kez kurar ve profili
-     * o anda depodan okur (OSP-88); bildirim yazmadan önce giderse yeni seq'in paketi eski profille donar ve
-     * geri çekilen bir alan bir paket daha yayınlanabilirdi (AC-27).
+     * Önce depoya yaz, SONRA (yayına giden içerik değiştiyse) SOS kontrolcüsüne bildir.
+     *
+     * Yazma ve bildirim [NonCancellable] içinde birlikte tamamlanır: ekran kapanıp ViewModel temizlense bile
+     * "yazıldı ama bildirilmedi" durumu oluşmaz. Süreç tamamen öldürülürse OSP-87 denetleyicisi geri yüklemede seq'i
+     * artırır ve yayıncı profili depodan yeniden okur; geri çekilen veri yeni pakete girmez.
      */
-    private fun persistThenNotify(write: suspend () -> Unit) {
+    private fun persistThenNotify(before: VictimProfile, after: VictimProfile, write: suspend () -> Unit) {
+        val packetChanged = before.headcount != after.headcount || before.toHealthInfo() != after.toHealthInfo()
         viewModelScope.launch {
-            write()
-            notifySosIfActive()
+            withContext(NonCancellable) {
+                val written = try {
+                    write()
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _storageError.value = true
+                    false
+                }
+                if (written && packetChanged) notifySosIfActive()
+            }
         }
     }
 

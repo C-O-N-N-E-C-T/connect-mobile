@@ -151,6 +151,8 @@ class VictimRouteTest {
         composeTestRule.waitForIdle()
         // Başlık ile açma düğmesi aynı metni taşır; profil penceresinin ilk sayfasındaki giriş metni ayırt edici.
         composeTestRule.onNodeWithText(text(R.string.profile_intro)).assertExists()
+        // Pencere açıkken arkadaki SOS ekranı erişilemez: "SOS'u durdur" ekran okuyucu ağacında yok.
+        composeTestRule.onNodeWithText(text(R.string.sos_active_stop_button)).assertDoesNotExist()
 
         // Geri sayım başlarsa profil kapanır; "İyi misiniz?" ekranı en önde kalır.
         composeTestRule.runOnIdle {

@@ -5,8 +5,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.connect.mobile.ui.theme.ConnectPalette
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,6 +101,8 @@ fun VictimRoute(
                 if (sosIdle) slide() else EnterTransition.None togetherWith ExitTransition.None
             },
             label = "victim-route",
+            // Profil penceresi açıkken arka plan (ör. aktif SOS ve "SOS'u durdur") ekran okuyucuya görünmez.
+            modifier = if (profileRequested) Modifier.clearAndSetSemantics { } else Modifier,
         ) { current ->
             when (current) {
                 VictimScreen.CHECKLIST -> ReadinessScreen(
@@ -136,8 +142,25 @@ fun VictimRoute(
             label = "victim-profile",
         ) { open ->
             if (open) {
-                ModalSheet {
-                    VictimProfileScreen(viewModel = profileViewModel, onBack = closeProfile)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Pencerenin ALTINDA kardeş katman: pencere kendi dokunuşlarını alır; pencerenin dışına ya da
+                    // içindeki boş yerlere (ör. başlık şeridi) yapılan dokunuşlar bu katmanda tükenir ve arkadaki
+                    // ekrana ("SOS'u durdur" gibi) geçmez. Ebeveyn değil kardeş: pencere içindeki düğmeler bozulmaz.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(ConnectPalette.Text.copy(alpha = 0.32f))
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent().changes.forEach { it.consume() }
+                                    }
+                                }
+                            },
+                    )
+                    ModalSheet {
+                        VictimProfileScreen(viewModel = profileViewModel, onBack = closeProfile)
+                    }
                 }
             }
         }

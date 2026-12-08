@@ -72,6 +72,7 @@ import com.connect.mobile.ui.common.ConnectScreenBackground
 import com.connect.mobile.ui.common.ConnectSecondaryButton
 import com.connect.mobile.ui.common.ErrorBanner
 import com.connect.mobile.ui.common.PageDots
+import com.connect.mobile.ui.common.SurvivalGuidancePanel
 import com.connect.mobile.ui.common.VictimRoleHeader
 import com.connect.mobile.ui.theme.ConnectPalette
 
@@ -224,6 +225,8 @@ fun ReadinessScreen(
                                     report = state.report,
                                     runAction = runAction,
                                 )
+                                // OSP-91 (FR-V-03): Çök-Kapan-Tutun rehberi kurulumda da görünür (ayarlarda profil ekranında).
+                                SurvivalGuidancePanel()
                             }
                             1 -> ReadinessItemList(
                                 items = state.report.items.filterNot { it.required },

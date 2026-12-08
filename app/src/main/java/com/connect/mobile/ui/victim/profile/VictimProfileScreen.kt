@@ -64,8 +64,10 @@ import com.connect.mobile.protocol.Gender
 import com.connect.mobile.ui.common.ConnectCard
 import com.connect.mobile.ui.common.ConnectScreenBackground
 import com.connect.mobile.ui.common.ConnectSecondaryButton
+import com.connect.mobile.ui.common.ErrorBanner
 import com.connect.mobile.ui.common.PageDots
 import com.connect.mobile.ui.common.SupplementaryDisclaimer
+import com.connect.mobile.ui.common.SurvivalGuidancePanel
 import com.connect.mobile.ui.theme.ConnectPalette
 import com.connect.mobile.victim.profile.ShareField
 import com.connect.mobile.victim.profile.VictimProfile
@@ -92,6 +94,7 @@ fun VictimProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     val profile by viewModel.profile.collectAsStateWithLifecycle()
+    val storageError by viewModel.storageError.collectAsStateWithLifecycle()
     var confirm by remember { mutableStateOf<ProfileConfirm?>(null) }
     val pagerState = rememberPagerState(pageCount = { PAGE_COUNT })
 
@@ -141,6 +144,8 @@ fun VictimProfileScreen(
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
                 )
+                // Okuma/yazma hatası (ör. şifreleme anahtarı): uygulama çökmez, kullanıcı bilgilendirilir.
+                if (storageError) ErrorBanner(text = stringResource(R.string.profile_storage_error))
 
                 HorizontalPager(
                     state = pagerState,
@@ -221,6 +226,12 @@ private fun GeneralPage(profile: VictimProfile, viewModel: VictimProfileViewMode
 
 @Composable
 private fun SharingPage(profile: VictimProfile, viewModel: VictimProfileViewModel) {
+    // KVKK: açık rıza için bilgilendirme rızadan ÖNCE gelir. Şifresiz yayın ve geri alınamayan kopyalar
+    // uyarısı, paylaşım anahtarlarından önce bu sayfanın başında gösterilir.
+    InfoPanel(title = stringResource(R.string.profile_privacy_title)) {
+        BulletLine(text = stringResource(R.string.profile_privacy_unencrypted))
+        BulletLine(text = stringResource(R.string.profile_privacy_nonrecallable))
+    }
     Text(
         text = stringResource(R.string.profile_optional_title),
         style = MaterialTheme.typography.titleSmall,
@@ -301,25 +312,7 @@ private fun SharingPage(profile: VictimProfile, viewModel: VictimProfileViewMode
 
 @Composable
 private fun ConsentPage(onWithdraw: () -> Unit, onDelete: () -> Unit) {
-    InfoPanel(title = stringResource(R.string.profile_survival_title)) {
-        SafetyStep(
-            keyword = stringResource(R.string.profile_survival_drop),
-            description = stringResource(R.string.profile_survival_drop_desc),
-        )
-        SafetyStep(
-            keyword = stringResource(R.string.profile_survival_cover),
-            description = stringResource(R.string.profile_survival_cover_desc),
-        )
-        SafetyStep(
-            keyword = stringResource(R.string.profile_survival_hold),
-            description = stringResource(R.string.profile_survival_hold_desc),
-        )
-    }
-
-    InfoPanel(title = stringResource(R.string.profile_privacy_title)) {
-        BulletLine(text = stringResource(R.string.profile_privacy_unencrypted))
-        BulletLine(text = stringResource(R.string.profile_privacy_nonrecallable))
-    }
+    SurvivalGuidancePanel()
     Text(
         text = stringResource(R.string.profile_saved_hint),
         style = MaterialTheme.typography.bodySmall,
@@ -356,30 +349,6 @@ private fun InfoPanel(title: String, content: @Composable ColumnScope.() -> Unit
             modifier = Modifier.semantics { heading() },
         )
         content()
-    }
-}
-
-/** Deprem adımı: kısa anahtar kelime (kalın) ve yanında tek cümlelik açıklama. */
-@Composable
-private fun SafetyStep(keyword: String, description: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = keyword,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = ConnectPalette.Primary,
-            modifier = Modifier.widthIn(min = 80.dp),
-        )
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodySmall,
-            color = ConnectPalette.Text,
-            modifier = Modifier.weight(1f),
-        )
     }
 }
 

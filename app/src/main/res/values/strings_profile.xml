@@ -53,4 +53,5 @@
     <string name="profile_page_sharing">Sharing options</string>
     <string name="profile_page_consent">Consent and safety</string>
     <string name="profile_page_indicator">Page %1$d of %2$d</string>
+    <string name="profile_storage_error">Your profile could not be read or saved. Your changes may not be kept; try again.</string>
 </resources>

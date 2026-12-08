@@ -53,4 +53,5 @@
     <string name="profile_page_sharing">Paylaşım seçenekleri</string>
     <string name="profile_page_consent">Rıza ve güvenlik</string>
     <string name="profile_page_indicator">Sayfa %1$d / %2$d</string>
+    <string name="profile_storage_error">Profiliniz okunamadı ya da kaydedilemedi. Değişiklikleriniz korunmamış olabilir; yeniden deneyin.</string>
 </resources>
