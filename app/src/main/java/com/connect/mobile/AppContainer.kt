@@ -45,6 +45,13 @@ import com.connect.mobile.readiness.StandbyReadiness
 import com.connect.mobile.readiness.system.AndroidReadinessProbe
 import com.connect.mobile.sos.standby.StandbyModule
 import com.connect.mobile.sos.SosController
+import com.connect.mobile.sos.SosEvent
+import com.connect.mobile.sos.TriggerSource
+import com.connect.mobile.sos.trigger.EarthquakeNotificationFilter
+import com.connect.mobile.sos.trigger.ShakeDetector
+import com.connect.mobile.sos.trigger.ShakeMonitorPort
+import com.connect.mobile.sos.trigger.system.AndroidNotificationPackageVerifier
+import com.connect.mobile.sos.trigger.system.AndroidShakeMonitor
 import com.connect.mobile.sync.EmptyOutboxStore
 import com.connect.mobile.system.BootWallFloor
 import com.connect.mobile.sync.ReconnectSync
@@ -199,6 +206,23 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
             log,
             // OSP-91: BLE paketi afetzede profilinden beslenir (kişi sayısı, rıza verilmiş sağlık alanları).
             packetInputs = ProfilePacketInputs(victimProfileStore),
+        )
+    }
+
+    // OSP-90 (#5, FR-V-07, AC-22): beyaz listeli + imza doğrulamalı resmi deprem bildirimi süzgeci
+    // ve yalnızca Standby'da çalışan sarsıntı izleyicisi.
+    val earthquakeNotificationFilter: EarthquakeNotificationFilter by lazy {
+        EarthquakeNotificationFilter(
+            allowDebugShellTrigger = BuildConfig.DEBUG,
+            packageVerifier = AndroidNotificationPackageVerifier(appContext),
+        )
+    }
+    val shakeMonitor: ShakeMonitorPort by lazy {
+        AndroidShakeMonitor(
+            context = appContext,
+            detector = ShakeDetector(),
+            onShakeTriggered = { sosController.send(SosEvent.Trigger(TriggerSource.SHAKE)) },
+            logger = log,
         )
     }
 

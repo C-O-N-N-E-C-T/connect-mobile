@@ -56,6 +56,16 @@
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
 
+    <!-- OSP-90: Android 11+ (API 30+) Paket Görünürlüğü — beyaz listeli resmi deprem uygulamalarının
+         APK imzasını ve GMS sistem bayrağını doğrulamak için yalnızca bu 4 paket sorgulanabilir
+         (QUERY_ALL_PACKAGES izni kullanılmaz). -->
+    <queries>
+        <package android:name="tr.gov.icisleri.afad" />
+        <package android:name="com.afad.deprembilgisistemi" />
+        <package android:name="edu.boun.rasathane" />
+        <package android:name="com.google.android.gms" />
+    </queries>
+
     <application
         android:name=".ConnectApplication"
         android:allowBackup="false"
