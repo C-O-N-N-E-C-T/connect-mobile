@@ -74,4 +74,8 @@
     <string name="readiness_stop_standby">Stop standby</string>
     <string name="readiness_open_checklist">Readiness checklist</string>
     <string name="readiness_back">Back</string>
+    <string name="readiness_page_required">Required</string>
+    <string name="readiness_page_optional">Recommended</string>
+    <string name="readiness_page_device">Device info</string>
+    <string name="readiness_page_indicator">Page %1$d of %2$d</string>
 </resources>

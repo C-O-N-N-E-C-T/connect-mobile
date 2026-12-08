@@ -3,8 +3,12 @@ package com.connect.mobile.ui.victim
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.connect.mobile.R
@@ -22,6 +26,10 @@ import com.connect.mobile.sos.SosState
 import com.connect.mobile.sos.TriggerSource
 import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
+import com.connect.mobile.ui.victim.profile.PROFILE_PAGER_TAG
+import com.connect.mobile.victim.profile.VictimProfile
+import com.connect.mobile.victim.profile.VictimProfileStore
+import com.connect.mobile.victim.profile.VictimProfileViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -78,16 +86,38 @@ class VictimRouteTest {
 
     @After fun tearDown() = scope.cancel()
 
+    /** Profil deposu bellek içi; ekran testi diske dokunmaz. */
+    private val profileStore = object : VictimProfileStore {
+        override suspend fun read(): VictimProfile? = null
+        override suspend fun write(profile: VictimProfile) = Unit
+        override suspend fun clear() = Unit
+    }
+
     private fun openChecklistInStandby() {
         controller.send(SosEvent.StartStandby)
         val sosViewModel = SosViewModel(controller = controller, monotonicClock = clock, wallClock = System::currentTimeMillis)
         val readinessViewModel = ReadinessViewModel(probe = probe, sosController = controller)
+        val profileViewModel = VictimProfileViewModel(store = profileStore, sos = controller)
         composeTestRule.setContent {
-            VictimRoute(sosViewModel = sosViewModel, readinessViewModel = readinessViewModel, onChangeMode = {})
+            VictimRoute(
+                sosViewModel = sosViewModel,
+                readinessViewModel = readinessViewModel,
+                profileViewModel = profileViewModel,
+                onChangeMode = {},
+            )
         }
         composeTestRule.onNodeWithText(text(R.string.readiness_open_checklist)).performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText(text(R.string.readiness_intro)).assertExists()
+    }
+
+    /** OSP-91 S5 (FR-V-03): Çök-Kapan-Tutun rehberi kurulumda, yani hazırlık kontrol listesinde de görünür. */
+    @Test fun survivalGuidanceIsShownInTheReadinessChecklist() {
+        openChecklistInStandby()
+
+        composeTestRule.onNodeWithText(text(R.string.profile_survival_title)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.profile_survival_drop)).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.profile_survival_hold_desc)).performScrollTo().assertIsDisplayed()
     }
 
     @Test fun countdownReplacesTheChecklistAndImOkReturnsHome() {
@@ -106,6 +136,74 @@ class VictimRouteTest {
         composeTestRule.onNodeWithText(text(R.string.readiness_stop_standby)).assertExists()
         composeTestRule.onNodeWithText(text(R.string.readiness_intro)).assertDoesNotExist()
         composeTestRule.onNodeWithText(text(R.string.sos_prompt_title)).assertDoesNotExist()
+    }
+
+    /** OSP-91: aktif SOS sırasında profil ve rıza penceresi açılabilir (rıza geri çekme erişilebilir kalır). */
+    @Test fun profileOpensOverActiveSosAndCountdownClosesIt() {
+        val sosViewModel = SosViewModel(controller = controller, monotonicClock = clock, wallClock = System::currentTimeMillis)
+        val readinessViewModel = ReadinessViewModel(probe = probe, sosController = controller)
+        val profileViewModel = VictimProfileViewModel(store = profileStore, sos = controller)
+        composeTestRule.setContent {
+            VictimRoute(
+                sosViewModel = sosViewModel,
+                readinessViewModel = readinessViewModel,
+                profileViewModel = profileViewModel,
+                onChangeMode = {},
+            )
+        }
+        composeTestRule.runOnIdle { controller.send(SosEvent.ManualSos) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.sos_active_title)).assertIsDisplayed()
+
+        // Aktif SOS ekranındaki profil girişi penceresi açar; SOS ekranı arkada kalmaya devam eder.
+        composeTestRule.onNodeWithText(text(R.string.profile_open)).performClick()
+        composeTestRule.waitForIdle()
+        // Başlık ile açma düğmesi aynı metni taşır; profil penceresinin ilk sayfasındaki giriş metni ayırt edici.
+        composeTestRule.onNodeWithText(text(R.string.profile_intro)).assertExists()
+        // Pencere açıkken arkadaki SOS ekranı erişilemez: "SOS'u durdur" ekran okuyucu ağacında yok.
+        composeTestRule.onNodeWithText(text(R.string.sos_active_stop_button)).assertDoesNotExist()
+
+        // Geri sayım başlarsa profil kapanır; "İyi misiniz?" ekranı en önde kalır.
+        composeTestRule.runOnIdle {
+            controller.forceState(SosState.Countdown(TriggerSource.SHAKE, SystemClock.elapsedRealtime() + 45_000L))
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.profile_title)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(text(R.string.sos_prompt_title)).assertIsDisplayed()
+    }
+
+    /** OSP-91: aktif SOS sırasında rıza geri çekme onayı açılır, iptal edilince profil açık kalır. */
+    @Test fun withdrawConfirmationWorksDuringActiveSos() {
+        val sosViewModel = SosViewModel(controller = controller, monotonicClock = clock, wallClock = System::currentTimeMillis)
+        val readinessViewModel = ReadinessViewModel(probe = probe, sosController = controller)
+        val profileViewModel = VictimProfileViewModel(store = profileStore, sos = controller)
+        composeTestRule.setContent {
+            VictimRoute(
+                sosViewModel = sosViewModel,
+                readinessViewModel = readinessViewModel,
+                profileViewModel = profileViewModel,
+                onChangeMode = {},
+            )
+        }
+        composeTestRule.runOnIdle { controller.send(SosEvent.ManualSos) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.profile_open)).performClick()
+        composeTestRule.waitForIdle()
+
+        // Rıza sayfasına git (üçüncü sayfa) ve geri çekme onayını aç.
+        repeat(2) {
+            composeTestRule.onNodeWithTag(PROFILE_PAGER_TAG).performTouchInput { swipeLeft() }
+            composeTestRule.waitForIdle()
+        }
+        composeTestRule.onNodeWithText(text(R.string.profile_withdraw)).performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.profile_confirm_withdraw)).assertExists()
+
+        composeTestRule.onNodeWithText(text(R.string.profile_cancel)).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.profile_confirm_withdraw)).assertDoesNotExist()
+        // SOS hâlâ aktif: profil penceresi açık kalır, SOS ekranı arkada durur.
+        composeTestRule.onNodeWithText(text(R.string.profile_withdraw)).assertExists()
     }
 
     @Test fun activeSosReplacesTheChecklist() {

@@ -86,6 +86,9 @@ class AndroidKeystoreMasterKey(private val alias: String) : MasterKey {
          * üretildiğinde çapa deposu eski anahtarı önbellekte tutup takılmaz (ve tersi).
          */
         const val GRANT_ANCHOR_ALIAS = "connect_grant_anchor_key"
+
+        /** OSP-91: afetzede profili şifreli deposunun anahtarı (oturum ve çapa anahtarlarından ayrı). */
+        const val VICTIM_PROFILE_ALIAS = "connect_victim_profile_key"
     }
 }
 

@@ -25,6 +25,10 @@ import com.connect.mobile.data.db.DbKeyProvider
 import com.connect.mobile.data.victims.VictimRepository
 import com.connect.mobile.data.device.DeviceIdProvider
 import com.connect.mobile.data.grant.DataStoreGrantAnchorStore
+import com.connect.mobile.victim.profile.DataStoreVictimProfileStore
+import com.connect.mobile.victim.profile.ProfilePacketInputs
+import com.connect.mobile.victim.profile.VictimProfileStore
+import com.connect.mobile.victim.profile.VictimProfileViewModel
 import com.connect.mobile.data.network.HttpClientFactory
 import com.connect.mobile.data.network.NetworkMonitor
 import com.connect.mobile.data.session.AeadSupplier
@@ -127,6 +131,16 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         aeadSupplier = keystoreAeadSupplier(AndroidKeystoreMasterKey.GRANT_ANCHOR_ALIAS),
     )
 
+    // OSP-91: afetzede profili (kendi Keystore anahtarıyla şifreli DataStore). Hesap gerektirmez.
+    private val victimProfileStore: VictimProfileStore by lazy {
+        DataStoreVictimProfileStore.create(
+            produceFile = { appContext.dataStoreFile(DataStoreVictimProfileStore.FILE_NAME) },
+            aeadSupplier = keystoreAeadSupplier(AndroidKeystoreMasterKey.VICTIM_PROFILE_ALIAS),
+        )
+    }
+
+    fun newVictimProfileViewModel() = VictimProfileViewModel(store = victimProfileStore, sos = sosController)
+
     private val autoRefreshController = AutoRefreshController(networkMonitor.isOnline, isForeground)
         .also { it.start(appScope) }
 
@@ -184,7 +198,15 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
 
     // OSP-84: ortak SOS durum makinesi. OSP-87 (#4): gerçek denetleyici (StandbySosController); nöbetçi servis onu barındırır.
     val sosController: SosController by lazy {
-        StandbyModule.createController(appContext, monotonicClock, readinessProbe, standbyReadiness, log)
+        StandbyModule.createController(
+            appContext,
+            monotonicClock,
+            readinessProbe,
+            standbyReadiness,
+            log,
+            // OSP-91: BLE paketi afetzede profilinden beslenir (kişi sayısı, rıza verilmiş sağlık alanları).
+            packetInputs = ProfilePacketInputs(victimProfileStore),
+        )
     }
 
     // OSP-90 (#5, FR-V-07, AC-22): beyaz listeli + imza doğrulamalı resmi deprem bildirimi süzgeci
