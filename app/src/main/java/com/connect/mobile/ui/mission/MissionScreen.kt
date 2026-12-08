@@ -41,6 +41,8 @@ fun MissionScreen(
     onSignInToUpload: () -> Unit = {},
     // OSP-89: kurtarıcı çevrimdışı BLE tarama kontrolü yuvası; verilmezse çizilmez.
     scanControls: (@Composable () -> Unit)? = null,
+    // OSP-93: bulunan afetzedeler listesine giriş; verilmezse düğme çizilmez.
+    onOpenVictims: (() -> Unit)? = null,
 ) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     // Not remembered: a time-zone change does not recreate the activity, so format on every composition.
@@ -81,6 +83,11 @@ fun MissionScreen(
             }
         }
         scanControls?.invoke()
+        if (onOpenVictims != null) {
+            Button(onClick = onOpenVictims, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.victims_open_list))
+            }
+        }
         Button(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.mission_end_button))
         }

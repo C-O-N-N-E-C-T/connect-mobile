@@ -48,6 +48,13 @@ import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanHost
 import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanProbe
 import com.connect.mobile.sos.standby.StandbyModule
 import com.connect.mobile.sos.SosController
+import com.connect.mobile.sos.SosEvent
+import com.connect.mobile.sos.TriggerSource
+import com.connect.mobile.sos.trigger.EarthquakeNotificationFilter
+import com.connect.mobile.sos.trigger.ShakeDetector
+import com.connect.mobile.sos.trigger.ShakeMonitorPort
+import com.connect.mobile.sos.trigger.system.AndroidNotificationPackageVerifier
+import com.connect.mobile.sos.trigger.system.AndroidShakeMonitor
 import com.connect.mobile.sync.EmptyOutboxStore
 import com.connect.mobile.system.BootWallFloor
 import com.connect.mobile.sync.ReconnectSync
@@ -189,6 +196,23 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         StandbyModule.createController(appContext, monotonicClock, readinessProbe, standbyReadiness, log)
     }
 
+    // OSP-90 (#5, FR-V-07, AC-22): beyaz listeli + imza doğrulamalı resmi deprem bildirimi süzgeci
+    // ve yalnızca Standby'da çalışan sarsıntı izleyicisi.
+    val earthquakeNotificationFilter: EarthquakeNotificationFilter by lazy {
+        EarthquakeNotificationFilter(
+            allowDebugShellTrigger = BuildConfig.DEBUG,
+            packageVerifier = AndroidNotificationPackageVerifier(appContext),
+        )
+    }
+    val shakeMonitor: ShakeMonitorPort by lazy {
+        AndroidShakeMonitor(
+            context = appContext,
+            detector = ShakeDetector(),
+            onShakeTriggered = { sosController.send(SosEvent.Trigger(TriggerSource.SHAKE)) },
+            logger = log,
+        )
+    }
+
     // OSP-86: hazırlık okuması; OSP-87 servisi de bunu kullanır.
     val readinessProbe: ReadinessProbe by lazy { AndroidReadinessProbe(appContext) }
     val standbyReadiness by lazy { StandbyReadiness(readinessProbe) }
@@ -237,6 +261,13 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         )
     }
 
+    // OSP-93 (#11): kurtarıcı afetzede listesi ve detayı (yerel Room verisi; ağ gerekmez).
+    fun newVictimListViewModel() = com.connect.mobile.ui.rescuer.victims.VictimListViewModel(repository = victimRepository)
+
+    fun newVictimDetailViewModel(sessionId: Long) = com.connect.mobile.ui.rescuer.victims.VictimDetailViewModel(
+        sessionId = sessionId,
+        repository = victimRepository,
+    )
 
     fun newRescuerAuthViewModel() = RescuerAuthViewModel(
         login = LoginUseCase(

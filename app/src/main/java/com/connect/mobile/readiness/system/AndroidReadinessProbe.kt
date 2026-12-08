@@ -146,13 +146,7 @@ class AndroidReadinessProbe(context: Context) : ReadinessProbe {
     }
 
     private fun radioState(adapter: BluetoothAdapter): RadioState = try {
-        when (adapter.state) {
-            BluetoothAdapter.STATE_ON -> RadioState.ON
-            BluetoothAdapter.STATE_OFF -> RadioState.OFF
-            BluetoothAdapter.STATE_TURNING_ON -> RadioState.TURNING_ON
-            BluetoothAdapter.STATE_TURNING_OFF -> RadioState.TURNING_OFF
-            else -> RadioState.UNKNOWN
-        }
+        radioStateOf(adapter.state)
     } catch (e: Exception) {
         RadioState.UNKNOWN
     }

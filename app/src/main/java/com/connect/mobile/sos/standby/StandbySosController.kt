@@ -76,6 +76,12 @@ class StandbySosController(
     private var writePending = false
     private var timer: Job? = null
 
+    /**
+     * OSP-88 review R1 (a): süre dolduktan sonra geri sayım WakeLock'u hâlâ tutuluyor; yayıncının ilk
+     * sonucunda ya da SosActive'den çıkışta bırakılır.
+     */
+    private var wakeUntilBroadcast = false
+
     /** D13: nöbet başlarken pil muafiyeti; Off'ta null. Öz denetim başka iş parçacığından okur. */
     @Volatile private var batteryBaseline: Boolean?
 
@@ -157,10 +163,16 @@ class StandbySosController(
 
     private suspend fun process(command: Command) {
         when (command) {
-            is Command.Event -> applyTransition(SosReducer.reduce(machine, command.event, context()), command.event.name())
+            is Command.Event -> {
+                applyTransition(SosReducer.reduce(machine, command.event, context()), command.event.name())
+                val event = command.event
+                if (event == SosEvent.AdvertisingStarted || event is SosEvent.AdvertisingFailed) {
+                    releaseWakeUntilBroadcast("broadcast result")
+                }
+            }
             is Command.Expire -> {
                 val t = SosReducer.expire(machine, command.deadlineElapsedMs, context())
-                // AC-01 (§7.2): bitiş anı; LoggingSosBroadcaster başlangıç anını loglar (fark ≤ 5 sn).
+                // AC-01 (§7.2): bitiş anı; BleSosBroadcaster başlangıç anını loglar (fark ≤ 5 sn).
                 if (!t.ignored) log.debug("AC01 expire=${clock.elapsedRealtimeMillis()}")
                 applyTransition(t, "Expire")
             }
@@ -191,6 +203,7 @@ class StandbySosController(
         _state.value = to
         if (!t.ignored && from.kind() != to.kind()) log.debug("sos $label: ${from.kind()} -> ${to.kind()}")
         runEffects(t.effects)
+        if (to !is SosState.SosActive) releaseWakeUntilBroadcast("left SosActive")
         // Review N6: kullanıcı nöbeti/SOS'u kapattı (D8 değil): nöbetle ilgili uyarı nedenleri kalkar.
         if (from != SosState.Off && to == SosState.Off && label != HOST_FAILED) notifyAlerts { healthAlerts.standbyEnded() }
     }
@@ -291,10 +304,12 @@ class StandbySosController(
                     SosEffect.EnsureAlertChannel -> alert.ensureChannel()
                     is SosEffect.ArmCountdown -> arm(effect.deadlineElapsedMs)
                     SosEffect.DisarmCountdown -> disarm()
+                    SosEffect.DisarmCountdownKeepWakeLock -> disarmKeepWakeLock()
                     SosEffect.ShowAlert -> alert.show()
                     SosEffect.CancelAlert -> alert.cancel()
                     is SosEffect.BroadcastStart -> broadcaster.start(effect.active)
-                    is SosEffect.BroadcastUpdate -> broadcaster.update(effect.active)
+                    is SosEffect.BroadcastUpdate ->
+                        if (effect.heartbeat) broadcaster.heartbeatUpdate(effect.active) else broadcaster.update(effect.active)
                     SosEffect.BroadcastStop -> broadcaster.stop()
                     SosEffect.ScheduleSelfCheck -> selfCheck.schedule()
                     SosEffect.CancelSelfCheck -> selfCheck.cancel()
@@ -314,6 +329,7 @@ class StandbySosController(
     /** Zamanlayıcı önce kurulur (WakeLock hatası SOS'u engellemesin), sonra kalan süre + 15 sn WakeLock (D18). */
     private fun arm(deadline: Long) {
         timer?.cancel()
+        wakeUntilBroadcast = false
         timer = scope.launch {
             while (true) {
                 val left = deadline - clock.elapsedRealtimeMillis()
@@ -329,7 +345,29 @@ class StandbySosController(
     private fun disarm() {
         timer?.cancel()
         timer = null
+        wakeUntilBroadcast = false
         wakeLock.release()
+    }
+
+    /**
+     * R1 (a): zamanlayıcı kalkar, WakeLock kalır. Kilit `arm`daki süreli alınışla (kalan + 15 sn) sınırlıdır;
+     * burada yeniden alınmaz ve uzatılmaz.
+     */
+    private fun disarmKeepWakeLock() {
+        timer?.cancel()
+        timer = null
+        wakeUntilBroadcast = true
+    }
+
+    private fun releaseWakeUntilBroadcast(reason: String) {
+        if (!wakeUntilBroadcast) return
+        wakeUntilBroadcast = false
+        try {
+            wakeLock.release()
+        } catch (e: Exception) {
+            log.debug("sos wake lock release failed: ${e.javaClass.simpleName}")
+        }
+        log.debug("sos countdown wake lock released: $reason")
     }
 
     private fun readBatteryExempt(): Boolean? = try {
@@ -344,7 +382,15 @@ class StandbySosController(
         bootCount = clock.bootCount(),
         countdownMs = clampCountdownMs(settings.countdownMs()),
         newSessionId = { SeqPolicy.newSessionId(random) },
+        hostRunning = hostRunning(),
     )
+
+    /** OSP-88 Q2 (c): okunamazsa çalışmıyor sayılır (D8 hatası korunur). */
+    private fun hostRunning(): Boolean = try {
+        host.isRunning()
+    } catch (e: Exception) {
+        false
+    }
 
     /**
      * D2 + D3: kurucunun yayınladığı ilk değer. Kayıt değişmiyorsa geri yüklenen durumun kendisi. SosActive

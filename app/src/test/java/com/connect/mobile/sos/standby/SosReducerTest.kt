@@ -12,6 +12,7 @@ import com.connect.mobile.sos.standby.SosEffect.BroadcastUpdate
 import com.connect.mobile.sos.standby.SosEffect.CancelAlert
 import com.connect.mobile.sos.standby.SosEffect.CancelSelfCheck
 import com.connect.mobile.sos.standby.SosEffect.DisarmCountdown
+import com.connect.mobile.sos.standby.SosEffect.DisarmCountdownKeepWakeLock
 import com.connect.mobile.sos.standby.SosEffect.EnsureAlertChannel
 import com.connect.mobile.sos.standby.SosEffect.EnsureHost
 import com.connect.mobile.sos.standby.SosEffect.ScheduleSelfCheck
@@ -42,7 +43,8 @@ internal object R {
     val COUNTDOWN = SosMachine(countdown, true)
     val ACTIVE = SosMachine(active, true)
 
-    fun ctx(newSid: () -> Long = { NEW_SID }) = ReduceContext(NOW_ELAPSED, NOW_WALL, BOOT, COUNTDOWN_MS, newSid)
+    fun ctx(hostRunning: Boolean = true, newSid: () -> Long = { NEW_SID }) =
+        ReduceContext(NOW_ELAPSED, NOW_WALL, BOOT, COUNTDOWN_MS, newSid, hostRunning)
 
     val events: List<SosEvent> = listOf(
         SosEvent.StartStandby,
@@ -105,8 +107,10 @@ class SosReducerTableTest(
                 is SosState.Countdown -> when (e) {
                     SosEvent.StopStandby -> ok(R.OFF, DisarmCountdown, CancelAlert, StopHost, CancelSelfCheck)
                     SosEvent.ImOk -> ok(R.STANDBY, DisarmCountdown, CancelAlert)
-                    SosEvent.NeedHelp, SosEvent.ManualSos, SosEvent.CountdownExpired ->
-                        ok(SosMachine(active, true), DisarmCountdown, CancelAlert, BroadcastStart(active))
+                    // OSP-88 R1 (a): süre dolunca/NeedHelp'te kilit ilk yayın sonucuna kadar kalır.
+                    SosEvent.NeedHelp, SosEvent.CountdownExpired ->
+                        ok(SosMachine(active, true), DisarmCountdownKeepWakeLock, CancelAlert, BroadcastStart(active))
+                    SosEvent.ManualSos -> ok(SosMachine(active, true), DisarmCountdown, CancelAlert, BroadcastStart(active))
                     else -> null
                 }
                 is SosState.SosActive -> when (e) {
@@ -114,7 +118,7 @@ class SosReducerTableTest(
                     SosEvent.StopSos -> ok(R.STANDBY, BroadcastStop)
                     SosEvent.ProfileChanged, SosEvent.Heartbeat -> {
                         val next = R.active.copy(seq = 6)
-                        ok(SosMachine(next, true), BroadcastUpdate(next))
+                        ok(SosMachine(next, true), BroadcastUpdate(next, heartbeat = e == SosEvent.Heartbeat))
                     }
                     SosEvent.AdvertisingStarted -> ok(R.ACTIVE, persist = false)
                     is SosEvent.AdvertisingFailed ->
@@ -175,7 +179,7 @@ class SosReducerTest {
         assertTrue(SosReducer.expire(R.STANDBY, R.countdown.deadlineElapsedMs, ctx).ignored)
         val fresh = SosReducer.expire(R.COUNTDOWN, R.countdown.deadlineElapsedMs, ctx)
         assertEquals(SosMachine(R.newActive, true), fresh.next)
-        assertEquals(listOf(DisarmCountdown, CancelAlert, BroadcastStart(R.newActive)), fresh.effects)
+        assertEquals(listOf(DisarmCountdownKeepWakeLock, CancelAlert, BroadcastStart(R.newActive)), fresh.effects)
     }
 
     @Test fun manualSosFromOffStartsHost() {
@@ -211,7 +215,13 @@ class SosReducerTest {
         assertEquals(R.active.seq + 1, next.seq)
         assertEquals(R.active.startedAtEpochMs, next.startedAtEpochMs)
         assertTrue(t.persist)
-        assertEquals(listOf(BroadcastUpdate(next)), t.effects)
+        assertEquals(listOf(BroadcastUpdate(next, heartbeat = true)), t.effects)
+    }
+
+    /** OSP-88 R12: profil güncellemesi kalp atışı olarak etiketlenmez. */
+    @Test fun profileChangedUpdateIsNotMarkedAsHeartbeat() {
+        val t = SosReducer.reduce(R.ACTIVE, SosEvent.ProfileChanged, ctx)
+        assertEquals(listOf(BroadcastUpdate(t.next.state as SosState.SosActive, heartbeat = false)), t.effects)
     }
 
     @Test fun heartbeatIgnoredInOffStandbyCountdown() {
@@ -229,7 +239,7 @@ class SosReducerTest {
         val next = t.next.state as SosState.SosActive
         assertEquals(R.NEW_SID, next.sessionId)
         assertEquals(0, next.seq)
-        assertEquals(listOf(BroadcastUpdate(next)), t.effects)
+        assertEquals(listOf(BroadcastUpdate(next, heartbeat = true)), t.effects)
     }
 
     @Test fun profileChangedAt65535RotatesSession() {
@@ -275,7 +285,8 @@ class SosReducerTest {
             val entered = from !is SosState.Countdown && to is SosState.Countdown
             val exited = from is SosState.Countdown && to !is SosState.Countdown
             assertEquals("Arm $cell", entered, t.effects.any { it is ArmCountdown })
-            assertEquals("Disarm $cell", exited, DisarmCountdown in t.effects)
+            assertEquals("Disarm $cell", exited, DisarmCountdown in t.effects || DisarmCountdownKeepWakeLock in t.effects)
+            assertTrue("tek disarm $cell", !(DisarmCountdown in t.effects && DisarmCountdownKeepWakeLock in t.effects))
             assertTrue("en çok bir zamanlayıcı $cell", t.effects.count { it is ArmCountdown } <= 1)
             // 4. Trigger Countdown/SosActive değerini (bitiş dahil) değiştirmez.
             if (label.startsWith("Trigger") && from !is SosState.Standby) assertEquals(cell, m, t.next)
@@ -297,6 +308,77 @@ class SosReducerTest {
         assertTrue(active.next.standbyEnabled)
         assertTrue(active.persist)
         assertTrue(SosReducer.hostFailed(R.OFF).ignored)
+    }
+
+    // ---- OSP-88 Q2 (c): advertisingError'ın iki yazarı ------------------------------------------------
+
+    private val permissionMissing = SosMachine(R.active.copy(advertisingError = AdvertisingError.PERMISSION_MISSING), true)
+
+    @Test fun advertisingStartedKeepsPermissionMissingWhileHostIsDown() {
+        val t = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingStarted, R.ctx(hostRunning = false))
+        assertEquals(permissionMissing, t.next)
+        assertTrue(t.effects.isEmpty())
+        assertFalse(t.persist)
+    }
+
+    @Test fun advertisingStartedClearsPermissionMissingWhileHostRuns() {
+        val t = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingStarted, R.ctx(hostRunning = true))
+        assertEquals(R.ACTIVE, t.next)
+        assertFalse(t.persist)
+    }
+
+    @Test fun advertisingStartedClearsOtherErrorsEvenWhileHostIsDown() {
+        AdvertisingError.entries.filter { it != AdvertisingError.PERMISSION_MISSING }.forEach { err ->
+            val m = SosMachine(R.active.copy(advertisingError = err), true)
+            val t = SosReducer.reduce(m, SosEvent.AdvertisingStarted, R.ctx(hostRunning = false))
+            assertEquals("$err", R.ACTIVE, t.next)
+        }
+    }
+
+    /** Review R9: servis yokken araya giren BLUETOOTH_OFF ve ardından gelen AdvertisingStarted hatayı silmez. */
+    @Test fun permissionMissingSurvivesBluetoothOffThenStartedWhileHostIsDown() {
+        val down = R.ctx(hostRunning = false)
+        AdvertisingError.entries.forEach { err ->
+            val failed = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingFailed(err), down)
+            assertEquals("$err", permissionMissing, failed.next)
+            assertFalse(failed.persist)
+            assertTrue(failed.effects.isEmpty())
+        }
+        val off = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF), down).next
+        val on = SosReducer.reduce(off, SosEvent.AdvertisingStarted, down)
+        assertEquals(permissionMissing, on.next)
+    }
+
+    @Test fun otherErrorReplacesPermissionMissingWhileHostRuns() {
+        val t = SosReducer.reduce(permissionMissing, SosEvent.AdvertisingFailed(AdvertisingError.BLUETOOTH_OFF), R.ctx(hostRunning = true))
+        assertEquals(AdvertisingError.BLUETOOTH_OFF, (t.next.state as SosState.SosActive).advertisingError)
+    }
+
+    @Test fun errorsStillReplaceEachOtherWhileHostIsDown() {
+        val m = SosMachine(R.active.copy(advertisingError = AdvertisingError.BLUETOOTH_OFF), true)
+        val t = SosReducer.reduce(m, SosEvent.AdvertisingFailed(AdvertisingError.INTERNAL_ERROR), R.ctx(hostRunning = false))
+        assertEquals(AdvertisingError.INTERNAL_ERROR, (t.next.state as SosState.SosActive).advertisingError)
+    }
+
+    @Test fun hostStartedClearsPermissionMissingAndEnsuresBroadcastWithSameSessionAndSeq() {
+        val t = SosReducer.hostStarted(permissionMissing)
+        assertEquals(R.ACTIVE, t.next)
+        // Aynı sessionId, seq ve başlangıç: yeni aktivasyon değil, "yayında olduğundan emin ol".
+        assertEquals(listOf(BroadcastStart(R.active)), t.effects)
+        assertEquals(R.active.sessionId, (t.effects.single() as BroadcastStart).active.sessionId)
+        assertEquals(R.active.seq, (t.effects.single() as BroadcastStart).active.seq)
+        assertFalse(t.persist)
+        assertFalse(t.ignored)
+    }
+
+    @Test fun hostStartedWithoutPermissionMissingEmitsNothing() {
+        listOf(R.OFF, R.STANDBY, R.COUNTDOWN, R.ACTIVE, SosMachine(R.active.copy(advertisingError = AdvertisingError.BLUETOOTH_OFF), true))
+            .forEach { m ->
+                val t = SosReducer.hostStarted(m)
+                assertTrue("$m", t.ignored)
+                assertTrue("$m", t.effects.isEmpty())
+                assertEquals(m, t.next)
+            }
     }
 
     @Test fun sessionIdIsCreatedLazilyOnlyOnActivation() {

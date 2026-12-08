@@ -121,4 +121,27 @@ class ManifestComponentsTest {
             .single { it.attr("name") == "androidx.work.WorkManagerInitializer" }
         assertEquals("remove", wm.getAttributeNS(toolsNs, "node"))
     }
+
+    /**
+     * OSP-90: Android 11+ imza doğrulaması için `<queries>` bloğu yalnızca 4 doğrulanmış resmi
+     * paketi içermeli; `QUERY_ALL_PACKAGES` izni asla eklenmemelidir.
+     */
+    @Test fun queriesBlockIsRestrictedToVerifiedEarthquakePackages() {
+        assertFalse("QUERY_ALL_PACKAGES eklenmemeli", "android.permission.QUERY_ALL_PACKAGES" in permissions)
+        val queriesNodes = elements("queries")
+        assertEquals(1, queriesNodes.size)
+        val pkgNodes = queriesNodes.single().getElementsByTagName("package")
+        val queried = (0 until pkgNodes.length)
+            .map { requireNotNull((pkgNodes.item(it) as Element).attr("name")) }
+            .toSet()
+        assertEquals(
+            setOf(
+                "tr.gov.icisleri.afad",
+                "com.afad.deprembilgisistemi",
+                "edu.boun.rasathane",
+                "com.google.android.gms",
+            ),
+            queried,
+        )
+    }
 }
