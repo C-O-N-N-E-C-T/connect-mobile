@@ -44,7 +44,7 @@ Saha Kurtarıcısı (`rescuer` rolü), göreve başladıktan sonra ağ bağlant�
 
 ## 4. Deduplication, Throttle ve `FR-R-14` Log Formatı
 
-1. **Doğrulama:** Her gelen çerçeve [SosCodec.decode](file:///app/src/main/java/com/connect/mobile/protocol/SosCodec.kt) üzerinden geçer; 13 kırmızı kuralı (`RejectReason`) ihlal edenlerin %100'ü reddedilir ve yapılandırılmış nedeni loglanır. Android `RSSI_NOT_AVAILABLE` (`127`) ve aralık dışı RSSI değerleri backend sözleşmesine uyumlu olarak `[-127, 126]` aralığına normalize edilir.
+1. **Doğrulama:** Her gelen çerçeve [SosCodec.decode](../app/src/main/java/com/connect/mobile/protocol/SosCodec.kt) üzerinden geçer; 13 kırmızı kuralı (`RejectReason`) ihlal edenlerin %100'ü reddedilir ve yapılandırılmış nedeni loglanır. Android `RSSI_NOT_AVAILABLE` (`127`) ve aralık dışı RSSI değerleri backend sözleşmesine uyumlu olarak `[-127, 126]` aralığına normalize edilir.
 2. **LRU + 30 sn RSSI Seyreltme (`K5`):** `BoundedLruCache<ScanKey, Long>(1024)` içinde `(sessionId, seqNum, segIdx)` tutulur.
    - Aynı `seqNum` için 30 saniye içindeki tekrarlar `SuppressedDuplicate` olur (DB'ye yazılmaz).
    - 30 saniye geçince en fazla 1 RSSI örneği DB'ye yazılır (`RSSI_SAMPLE`).
@@ -55,13 +55,18 @@ Saha Kurtarıcısı (`rescuer` rolü), göreve başladıktan sonra ağ bağlant�
 4. **Deneysel Log (`FR-R-14`):** `files/rescuer_logs/observations.csv` — başlık:
    `wall_time_ms,elapsed_time_ms,event_kind,session_id_hex,seq_num,seg_idx,rssi,hop_count,reject_reason,company_id_hex,payload_size`
    *(Kişisel veri veya sağlık bilgisi içermez; dosya 2 MB sınırına ulaşınca tek yedek `observations.csv.prev` dosyasına döndürülerek disk doldurma DoS riski önlenir.)*
+5. **Oturum / Yetki İptali Güvenlik Bağı (`OSP-76` / `OSP-73`):**
+   - `RescuerScanController`, UI yaşam döngüsünden bağımsız olarak doğrudan `sessionStore.grant.map { it != null }` akışını izler (fail-closed: okuma hatasında da durur).
+   - Ekran kapalıyken yetki iptal edildiğinde (`403 DEVICE_REVOKED` / `ACCOUNT_DISABLED` → `sessionStore.clearAuth()`) veya çıkış yapıldığında (`clearGrant()`) tarama ve `RescuerScanService` anında durdurulur; yetkisiz cihaz veri toplamaya devam etmez.
+   - `OSP-73` gereği 72 saatlik çevrimdışı sürenin yalnızca dolmasında (`expired = true`) `grant` silinmediği için tarama kesintisiz devam eder.
 
 ---
 
-## 5. Canlı 2-Telefon Doğrulama Listesi *(Eren `OSP-88` ile — Merge Öncesi Bekliyor)*
+## 5. Doğrulama ve Canlı 2-Telefon Fiziksel Test Sonuçları
 
-- [ ] Saha Kurtarıcısı girişi → Görev ekranı → `BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT` izin diyalogu → **"Taramayı başlat"**
-- [ ] **Ekran açık test:** Eren'in `OSP-88` yayıncısından gelen SOS paketi yakalanır (`Yakalama >= 1`), `discovered_victims` ve `victim_observations` tabloları dolar.
-- [ ] **Ekran kilitli test:** Kurtarıcı telefonu kilitliyken (`ScanFilter` `0xFFFF` + `"CN"`) yeni `seqNum` (kalp atışı / profil değişikliği) veya 30 sn sonrası RSSI örneği yakalanır.
-- [ ] **`FR-R-14` log kontrolü:** `observations.csv` içinde `FIRST_RECEPTION` / `SEQ_UPDATE` / `RSSI_SAMPLE` zaman damgaları doğrulanır.
-- [ ] **Bluetooth kesintisi:** Bluetooth kapatılınca tarama hata verip beklemede kalır; tekrar açılınca otomatik devam eder.
+- **Birim Testleri & Derleme:** `RescuerScanControllerTest` (6 test — oturum iptali ve fail-closed başlangıç dâhil), `ScanPacketProcessorTest` (6 test), `RescuerScanGateTest` (3 test), `BoundedLruCacheTest` (3 test), `FileObservationLogSinkTest` (2 test), `ScanStartThrottleAndRestartTest` (2 test), `RescuerScanPurityTest` (1 test), `VictimListRulesTest` (8 test), `RescuerStringsParityTest` (4 test), `ManifestComponentsTest` (9 test) — tümü **GEÇTİ**; `lintDebug` (`OSP-89` için 0 uyarı), `assembleDebug` ve `compileReleaseKotlin` başarılı.
+- **Canlı 2-Telefon Fiziksel Testi (Afetzede `OSP-88` ↔ Kurtarıcı `OSP-89` + `OSP-93`, `HONOR 400 / DNY-NX9` Android 16):**
+  - [x] **Saha Kurtarıcısı girişi & izin kapısı:** Görev ekranında `BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT` izinleri alınıp **"Taramayı başlat"** ile `RescuerScanService` ön planda başlatıldı.
+  - [x] **Ekran açık yakalama:** Afetzede cihazındaki `OSP-88` BLE SOS yayını saniyeler içinde yakalandı, 18 bayt doğrulandı, şifreli yerel veritabanına (`VictimRepository`) ve `FR-R-14` gözlem günlüğüne yazıldı ve `OSP-93` **Bulunan Afetzedeler** ekranında canlı görüntülendi.
+  - [x] **Ekran kilitli & mesafe testi:** Kurtarıcı telefonu ekran kilitliyken ve **10–12 metre** mesafede tarama kesintisiz sürdü; toplam **11 canlı yakalama** kaydedildi.
+  - [x] **Çakışma çözümü & entegrasyon:** `origin/main` (`OSP-88`, `OSP-90`, `OSP-91`, `OSP-93`) ile birleştirilmiş ortak APK üzerinden `MissionScreen` üzerindeki hem `OSP-89` tarama kartı hem `OSP-93` afetzede listesi birlikte doğrulandı.

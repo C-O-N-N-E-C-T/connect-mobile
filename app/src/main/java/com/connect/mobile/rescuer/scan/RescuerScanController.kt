@@ -10,9 +10,14 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -34,6 +39,9 @@ interface RescuerScanHost {
  *   kısıtına karşı 20 dk'lık periyodik yenilemeye ([ScanRestartPolicy]) uyar.
  * - Gelen ham çerçeveleri sınırlı kanal üzerinden [ScanPacketProcessor]'a taşır; ana/binder
  *   iş parçacığını bloklamaz.
+ * - Oturum durumunu ([sessionActive], ör. `sessionStore.grant != null`) UI yaşam döngüsünden
+ *   bağımsız olarak doğrudan izler; ekran kapalıyken yetki iptal edilirse (`403 DEVICE_REVOKED` /
+ *   `ACCOUNT_DISABLED`) veya çıkış yapılırsa taramayı ve ön plan servisini anında durdurur.
  * - Tamamı saf Kotlin'dir; JVM birim testlerinde sahte host/probe/scanner ile test edilebilir.
  */
 class RescuerScanController(
@@ -46,6 +54,7 @@ class RescuerScanController(
     private val elapsedClockMs: () -> Long,
     private val logger: AppLogger = AppLogger.NONE,
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val sessionActive: Flow<Boolean> = flowOf(true),
 ) {
     private val _state = MutableStateFlow<RescuerScanState>(RescuerScanState.Idle)
     val state: StateFlow<RescuerScanState> = _state.asStateFlow()
@@ -122,6 +131,28 @@ class RescuerScanController(
         )
 
         activeJob = serviceScope.launch {
+            val safeSessionActive = sessionActive.catch { e ->
+                if (e is CancellationException) throw e
+                logger.debug("OSP-89 session state unreadable; fail-closed stop: ${e.javaClass.simpleName}")
+                emit(false)
+            }
+            if (!safeSessionActive.first()) {
+                logger.debug("OSP-89 rescuer session inactive at service start; stopping scan")
+                stopScanning()
+                return@launch
+            }
+
+            val sessionGuardJob = launch {
+                safeSessionActive
+                    .distinctUntilChanged()
+                    .collect { active ->
+                        if (!active) {
+                            logger.debug("OSP-89 rescuer session revoked or cleared; stopping scan")
+                            stopScanning()
+                        }
+                    }
+            }
+
             val consumerJob = launch(workerDispatcher) {
                 for (frame in frames) {
                     try {
@@ -146,6 +177,7 @@ class RescuerScanController(
                 scanner.stop()
                 frames.close()
                 consumerJob.cancel()
+                sessionGuardJob.cancel()
             }
         }
     }

@@ -280,6 +280,7 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
             ),
             elapsedClockMs = monotonicClock::elapsedRealtimeMillis,
             logger = log,
+            sessionActive = sessionStore.grant.map { it != null },
         )
     }
 

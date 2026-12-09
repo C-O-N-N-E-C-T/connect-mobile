@@ -9,7 +9,9 @@ import com.connect.mobile.protocol.SosProtocol
 import com.connect.mobile.readiness.ReadinessPermissions
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -227,5 +229,94 @@ class RescuerScanControllerTest {
         controller.onServiceBlocked(RescuerScanError.PERMISSION_MISSING)
         controller.onServiceDestroyed()
         assertEquals(RescuerScanState.Error(RescuerScanError.PERMISSION_MISSING), controller.state.value)
+    }
+
+    @Test
+    fun sessionRevocationStopsScanningImmediatelyWithoutUi() = runTest {
+        val host = FakeHost()
+        val scanner = FakeScanner()
+        val repo = MemoryVictimRepository()
+        val sessionFlow = MutableStateFlow(true)
+        val controller = RescuerScanController(
+            probe = { grantedFacts() },
+            host = host,
+            scanner = scanner,
+            processor = ScanPacketProcessor(repository = repo, elapsedClockMs = { testScheduler.currentTime + 1_000L }),
+            elapsedClockMs = { testScheduler.currentTime + 1_000L },
+            workerDispatcher = StandardTestDispatcher(testScheduler),
+            sessionActive = sessionFlow,
+        )
+
+        assertEquals(RescuerScanGateResult.Allowed, controller.startScanning())
+        controller.onServiceStarted(backgroundScope)
+        runCurrent()
+        assertTrue(controller.state.value is RescuerScanState.Scanning)
+
+        val firstPacket = SosCodec.encodeManufacturerData(SosPacket(sessionId = 101L, seqNum = 1, batteryPct = 80))
+        scanner.emit(SosProtocol.COMPANY_ID, firstPacket, -58)
+        runCurrent()
+        assertEquals(1, repo.captures.size)
+
+        // Ekran kapalıyken yetki iptali (403 DEVICE_REVOKED / logout -> grant == null):
+        // UI kompozisyonu olmasa bile tarama ve ön plan servisi anında durmalı.
+        sessionFlow.value = false
+        runCurrent()
+
+        assertFalse(controller.isDesiredActive())
+        assertEquals(RescuerScanState.Idle, controller.state.value)
+        assertTrue(scanner.stopCount >= 1)
+        assertEquals(1, host.stopCount)
+
+        // Yetki iptalinden sonra gelen çerçeve asla kaydedilmemeli.
+        val afterRevoke = SosCodec.encodeManufacturerData(SosPacket(sessionId = 202L, seqNum = 1, batteryPct = 75))
+        scanner.emit(SosProtocol.COMPANY_ID, afterRevoke, -55)
+        runCurrent()
+        assertEquals(1, repo.captures.size)
+    }
+
+    @Test
+    fun inactiveOrUnreadableSessionAbortsBeforeStartingScanner() = runTest {
+        val host = FakeHost()
+        val scanner = FakeScanner()
+        val repo = MemoryVictimRepository()
+        val controller = RescuerScanController(
+            probe = { grantedFacts() },
+            host = host,
+            scanner = scanner,
+            processor = ScanPacketProcessor(repository = repo, elapsedClockMs = { 1_000L }),
+            elapsedClockMs = { 1_000L },
+            workerDispatcher = StandardTestDispatcher(testScheduler),
+            sessionActive = MutableStateFlow(false),
+        )
+
+        assertEquals(RescuerScanGateResult.Allowed, controller.startScanning())
+        controller.onServiceStarted(backgroundScope)
+        runCurrent()
+
+        assertEquals(0, scanner.startCount)
+        assertEquals(1, host.stopCount)
+        assertFalse(controller.isDesiredActive())
+        assertEquals(RescuerScanState.Idle, controller.state.value)
+
+        // Oturum akışı I/O hatası verirse fail-closed olarak tarama durmalı (çökme yok).
+        val host2 = FakeHost()
+        val scanner2 = FakeScanner()
+        val failingController = RescuerScanController(
+            probe = { grantedFacts() },
+            host = host2,
+            scanner = scanner2,
+            processor = ScanPacketProcessor(repository = repo, elapsedClockMs = { 1_000L }),
+            elapsedClockMs = { 1_000L },
+            workerDispatcher = StandardTestDispatcher(testScheduler),
+            sessionActive = flow { throw java.io.IOException("store unreadable") },
+        )
+        assertEquals(RescuerScanGateResult.Allowed, failingController.startScanning())
+        failingController.onServiceStarted(backgroundScope)
+        runCurrent()
+
+        assertEquals(0, scanner2.startCount)
+        assertEquals(1, host2.stopCount)
+        assertFalse(failingController.isDesiredActive())
+        assertEquals(RescuerScanState.Idle, failingController.state.value)
     }
 }
