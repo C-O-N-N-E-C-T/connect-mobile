@@ -1,4 +1,61 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OSP-84 (#1): boş iskelet. Sahibi: kart #6 (Afetzede profili ve KVKK onay ekranı). Her metin hem burada hem values/strings_profile.xml içinde olmalı. -->
+<!-- OSP-91 (E1): Afetzede profili ve KVKK rıza ekranı. Her metin values/strings_profile.xml içinde de olmalı. -->
 <resources>
+    <string name="profile_open">Profil ve rıza</string>
+    <string name="profile_title">Profil ve rıza</string>
+    <string name="profile_intro">Afet öncesi profil. Yalnızca bu cihazda saklanır. Hesap gerekmez.</string>
+    <string name="profile_headcount">Yanınızdaki kişi sayısı</string>
+    <string name="profile_optional_title">İsteğe bağlı bilgiler (varsayılan kapalı)</string>
+    <string name="profile_share_hint">Her bilgi yalnızca siz açtığınızda Bluetooth ile paylaşılır.</string>
+    <string name="profile_blood_type">Kan grubu</string>
+    <string name="profile_age_group">Yaş grubu</string>
+    <string name="profile_gender">Cinsiyet</string>
+    <string name="profile_allergies">Alerjiler</string>
+    <string name="profile_chronic">Kronik hastalıklar</string>
+    <string name="profile_unspecified">Belirtilmedi</string>
+    <string name="profile_age_0_2">0–2</string>
+    <string name="profile_age_3_12">3–12</string>
+    <string name="profile_age_13_17">13–17</string>
+    <string name="profile_age_18_64">18–64</string>
+    <string name="profile_age_65_plus">65+</string>
+    <string name="profile_gender_female">Kadın</string>
+    <string name="profile_gender_male">Erkek</string>
+    <string name="profile_gender_other">Diğer</string>
+    <string name="profile_allergy_antibiotics">Penisilin / antibiyotik</string>
+    <string name="profile_allergy_nsaid">NSAİİ (ağrı kesiciler)</string>
+    <string name="profile_allergy_latex">Lateks</string>
+    <string name="profile_chronic_diabetes">Diyabet / insülin</string>
+    <string name="profile_chronic_anticoagulant">Kan sulandırıcı kullanımı</string>
+    <string name="profile_chronic_kidney">Böbrek hastalığı / diyaliz</string>
+    <string name="profile_emergency_contact">Acil durum kişisi (Bluetooth ile asla paylaşılmaz)</string>
+    <string name="profile_privacy_title">Gizlilik</string>
+    <string name="profile_privacy_unencrypted">Paylaşılan veriler Bluetooth ile şifrelenmeden yayınlanır.</string>
+    <string name="profile_privacy_nonrecallable">Rızanızı geri çekseniz bile başkalarının aldığı kopyalar geri alınamaz.</string>
+    <string name="profile_survival_title">Deprem güvenliği</string>
+    <string name="profile_survival_drop">Çök</string>
+    <string name="profile_survival_drop_desc">Yere eğil.</string>
+    <string name="profile_survival_cover">Kapan</string>
+    <string name="profile_survival_cover_desc">Sağlam bir masanın altına gir.</string>
+    <string name="profile_survival_hold">Tutun</string>
+    <string name="profile_survival_hold_desc">Sarsıntı bitene kadar masanın altında kal.</string>
+    <string name="profile_withdraw">Rızayı geri çek</string>
+    <string name="profile_delete">Profili sil</string>
+    <string name="profile_back">Geri</string>
+    <string name="profile_share_switch">Paylaş</string>
+    <string name="profile_headcount_decrease">Kişi sayısını azalt</string>
+    <string name="profile_headcount_increase">Kişi sayısını artır</string>
+    <string name="profile_confirm_withdraw">Rıza geri çekilsin mi? Paylaşılan sağlık bilgileri bu cihazdan silinir ve bir daha yayınlanmaz. Başkalarının daha önce aldığı kopyalar geri alınamaz.</string>
+    <string name="profile_confirm_delete">Profil silinsin mi? Kayıtlı tüm bilgiler bu cihazdan silinir.</string>
+    <string name="profile_confirm_yes">Evet</string>
+    <string name="profile_cancel">İptal</string>
+    <string name="profile_saved_hint">Değişiklikler bu cihazda hemen kaydedilir.</string>
+    <string name="profile_page_general">Genel bilgiler</string>
+    <string name="profile_page_sharing">Paylaşım seçenekleri</string>
+    <string name="profile_page_consent">Rıza ve güvenlik</string>
+    <string name="profile_page_indicator">Sayfa %1$d / %2$d</string>
+    <string name="profile_load_error">Kayıtlı profiliniz okunamadı. Üzerine yazılmasın diye düzenleme kapatıldı. Yeniden deneyebilir ya da profili silebilirsiniz.</string>
+    <string name="profile_save_error">Son değişikliğiniz kaydedilemedi. Ekranda kayıtlı profiliniz gösteriliyor; değişikliği yeniden yapın.</string>
+    <string name="profile_delete_error">Profiliniz silinemedi; bilgiler hâlâ bu cihazda. Lütfen yeniden deneyin.</string>
+    <string name="profile_retry">Tekrar dene</string>
+    <string name="profile_share_field">Paylaş: %1$s</string>
 </resources>

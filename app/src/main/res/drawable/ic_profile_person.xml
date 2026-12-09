@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-91 (E1): profil simgesi. Baş ve omuz siluetidir; renk Compose tarafında (ConnectPalette.Primary) verilir. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp"
+    android:height="56dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M12,3 A4.5,4.5 0 1,1 12,12 A4.5,4.5 0 1,1 12,3 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M4,21 C4,16.5 7.5,13.5 12,13.5 C16.5,13.5 20,16.5 20,21 Z" />
+</vector>
