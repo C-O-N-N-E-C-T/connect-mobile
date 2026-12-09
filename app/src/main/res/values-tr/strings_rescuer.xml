@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OSP-84 (#1): boş iskelet. Sahibi: kart #8 / #10 (Saha Kurtarıcısı afetzede listesi ve BLE tarama). Her metin hem burada hem values/strings_rescuer.xml içinde olmalı. -->
+<!-- OSP-84 (#1) / OSP-89 (#10): Saha Kurtarıcısı BLE tarama metinleri. Her metin hem burada hem values/strings_rescuer.xml içinde olmalı. -->
 <resources>
+    <string name="rescuer_scan_channel_name">Kurtarıcı BLE taraması</string>
+    <string name="rescuer_scan_channel_description">Ekran kilitliyken çevrimdışı BLE afetzede taramasını açık tutar.</string>
+    <string name="rescuer_scan_fgs_title">CONNECT kurtarıcı taraması açık</string>
+    <string name="rescuer_scan_fgs_text_scanning">Yakındaki SOS yayınları çevrimdışı dinleniyor.</string>
+    <string name="rescuer_scan_fgs_text_waiting_bt">Bluetooth kapalı. Açıldığında tarama sürecek.</string>
+    <string name="rescuer_scan_fgs_text_checking">Kurtarıcı tarama izinleri kontrol ediliyor.</string>
+    <string name="rescuer_scan_section_title">Çevrimdışı BLE taraması</string>
+    <string name="rescuer_scan_status_idle">Tarama kapalı.</string>
+    <string name="rescuer_scan_status_active">Tarama açık (ekran kilitliyken de çalışır).</string>
+    <string name="rescuer_scan_counters">Yakalama: %1$d · Reddedilen: %2$d</string>
+    <string name="rescuer_scan_start_button">Taramayı başlat</string>
+    <string name="rescuer_scan_stop_button">Taramayı durdur</string>
+    <string name="rescuer_scan_open_settings">Ayarları aç</string>
+    <string name="rescuer_scan_err_permission">SOS yayınlarını yakalamak için Bluetooth tarama izni gerekli.</string>
+    <string name="rescuer_scan_err_bluetooth_off">Bluetooth kapalı. Taramayı başlatmak için açın.</string>
+    <string name="rescuer_scan_err_location_off">Bu Android sürümünde BLE taraması için Konum servisi açık olmalı.</string>
+    <string name="rescuer_scan_err_unavailable">Bu cihaz Bluetooth LE taramasını desteklemiyor.</string>
+    <string name="rescuer_scan_err_start_failed">BLE taraması başlatılamadı. Lütfen tekrar deneyin.</string>
 </resources>

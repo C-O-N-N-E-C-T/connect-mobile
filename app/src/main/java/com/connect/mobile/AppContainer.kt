@@ -43,6 +43,13 @@ import com.connect.mobile.data.supabase.SupabaseKtAuthGateway
 import com.connect.mobile.readiness.ReadinessProbe
 import com.connect.mobile.readiness.StandbyReadiness
 import com.connect.mobile.readiness.system.AndroidReadinessProbe
+import com.connect.mobile.rescuer.scan.FileObservationLogSink
+import com.connect.mobile.rescuer.scan.RescuerScanController
+import com.connect.mobile.rescuer.scan.RescuerScanProbe
+import com.connect.mobile.rescuer.scan.ScanPacketProcessor
+import com.connect.mobile.rescuer.scan.system.AndroidBleScanner
+import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanHost
+import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanProbe
 import com.connect.mobile.sos.standby.StandbyModule
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sos.SosEvent
@@ -59,6 +66,7 @@ import com.connect.mobile.ui.AppModeViewModel
 import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.RescuerAuthViewModel
+import com.connect.mobile.ui.mission.RescuerScanViewModel
 import com.connect.mobile.util.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +77,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.time.Clock
 
 /**
@@ -250,6 +259,31 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
     // OSP-108: mod kalıcı değil; her açılışta mod seçimi (SOS aktifse Afetzede).
     fun newAppModeViewModel() = AppModeViewModel(sosState = sosController.state)
 
+    // OSP-89: kurtarıcı BLE tarama kontrolü ViewModel'i.
+    fun newRescuerScanViewModel() = RescuerScanViewModel(
+        controller = rescuerScanController,
+        probe = rescuerScanProbe,
+    )
+
+    // OSP-89: kurtarıcı çevrimdışı BLE tarama motoru ve sürüm bazlı hazırlık/izin okuması.
+    val rescuerScanProbe: RescuerScanProbe by lazy { AndroidRescuerScanProbe(appContext) }
+    val rescuerScanController: RescuerScanController by lazy {
+        RescuerScanController(
+            probe = rescuerScanProbe,
+            host = AndroidRescuerScanHost(appContext),
+            scanner = AndroidBleScanner(appContext, log),
+            processor = ScanPacketProcessor(
+                repository = victimRepository,
+                logSink = FileObservationLogSink(File(appContext.filesDir, "rescuer_logs/observations.csv")),
+                logger = log,
+                elapsedClockMs = monotonicClock::elapsedRealtimeMillis,
+            ),
+            elapsedClockMs = monotonicClock::elapsedRealtimeMillis,
+            logger = log,
+            sessionActive = sessionStore.grant.map { it != null },
+        )
+    }
+
     // OSP-93 (#11): kurtarıcı afetzede listesi ve detayı (yerel Room verisi; ağ gerekmez).
     fun newVictimListViewModel() = com.connect.mobile.ui.rescuer.victims.VictimListViewModel(repository = victimRepository)
 
@@ -257,7 +291,6 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         sessionId = sessionId,
         repository = victimRepository,
     )
-
 
     fun newRescuerAuthViewModel() = RescuerAuthViewModel(
         login = LoginUseCase(
