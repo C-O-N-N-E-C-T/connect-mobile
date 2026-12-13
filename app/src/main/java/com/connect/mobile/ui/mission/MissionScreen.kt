@@ -39,6 +39,8 @@ fun MissionScreen(
     // OSP-76: reconnection upload state and the "sign in online" action of step 3.
     sync: SyncBanner = SyncBanner.None,
     onSignInToUpload: () -> Unit = {},
+    // OSP-89: kurtarıcı çevrimdışı BLE tarama kontrolü yuvası; verilmezse çizilmez.
+    scanControls: (@Composable () -> Unit)? = null,
     // OSP-93: bulunan afetzedeler listesine giriş; verilmezse düğme çizilmez.
     onOpenVictims: (() -> Unit)? = null,
 ) {
@@ -80,6 +82,7 @@ fun MissionScreen(
                 }
             }
         }
+        scanControls?.invoke()
         if (onOpenVictims != null) {
             Button(onClick = onOpenVictims, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.victims_open_list))

@@ -34,6 +34,9 @@ fun RescuerAuthRoute(
     viewModel: RescuerAuthViewModel,
     // OSP-84: mod seçimine dönüş; yalnızca giriş ekranında (LoginIdle) sunulur. null = düğme yok.
     onChangeMode: (() -> Unit)? = null,
+    // OSP-89: görev ekranındaki kurtarıcı BLE tarama kontrolü ve görev bitişi kancası.
+    scanControls: (@Composable () -> Unit)? = null,
+    onMissionEnded: (() -> Unit)? = null,
     // OSP-93: görev ekranından açılan bulunan afetzedeler akışı; null = giriş yok.
     victims: (@Composable (modifier: Modifier, onBack: () -> Unit) -> Unit)? = null,
 ) {
@@ -42,6 +45,15 @@ fun RescuerAuthRoute(
     var showVictims by rememberSaveable { mutableStateOf(false) }
     val form by viewModel.form.collectAsStateWithLifecycle()
     val locked by viewModel.locked.collectAsStateWithLifecycle()
+    LaunchedEffect(state) {
+        if (state is AuthUiState.Locked ||
+            state is AuthUiState.LoggingOut ||
+            state is AuthUiState.TearingDown ||
+            state is AuthUiState.LoginIdle
+        ) {
+            onMissionEnded?.invoke()
+        }
+    }
     LaunchedEffect(locked) { if (locked) showVictims = false }
 
     Scaffold { padding ->
@@ -72,10 +84,14 @@ fun RescuerAuthRoute(
                         MissionScreen(
                             grant = s.grant,
                             expired = s.expired,
-                            onEndMission = viewModel::endMission,
+                            onEndMission = {
+                                onMissionEnded?.invoke()
+                                viewModel.endMission()
+                            },
                             modifier = modifier,
                             sync = s.sync,
                             onSignInToUpload = viewModel::signInToUpload,
+                            scanControls = scanControls,
                             onOpenVictims = if (victims != null) ({ showVictims = true }) else null,
                         )
                     }

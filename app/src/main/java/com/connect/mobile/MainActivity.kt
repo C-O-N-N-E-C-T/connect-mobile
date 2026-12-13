@@ -16,6 +16,8 @@ import com.connect.mobile.ui.AppModeViewModel
 import com.connect.mobile.ui.AppRoot
 import com.connect.mobile.ui.RescuerAuthRoute
 import com.connect.mobile.ui.RescuerAuthViewModel
+import com.connect.mobile.ui.mission.RescuerScanSection
+import com.connect.mobile.ui.mission.RescuerScanViewModel
 import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.theme.ConnectTheme
@@ -73,9 +75,14 @@ class MainActivity : FragmentActivity() {
                     },
                     // OSP-73 kilidi (BiometricGate) RescuerAuthRoute içinde aynen çalışır; Afetzede modu kilitlenmez.
                     rescuer = { onChangeMode ->
+                        val scanViewModel: RescuerScanViewModel = viewModel(
+                            factory = viewModelFactory { initializer { container.newRescuerScanViewModel() } },
+                        )
                         RescuerAuthRoute(
                             viewModel = viewModel,
                             onChangeMode = onChangeMode,
+                            scanControls = { RescuerScanSection(scanViewModel) },
+                            onMissionEnded = scanViewModel::stopScanning,
                             // OSP-93: bulunan afetzedeler listesi; ViewModel'ler yalnızca bu dalda oluşur.
                             victims = { modifier, onBack ->
                                 val listViewModel: com.connect.mobile.ui.rescuer.victims.VictimListViewModel = viewModel(

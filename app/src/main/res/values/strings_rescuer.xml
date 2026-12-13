@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OSP-84 (#1): boş iskelet (İngilizce varsayılan). Sahibi: kart #8 / #10 (Saha Kurtarıcısı afetzede listesi ve BLE tarama). Her metin hem burada hem values-tr/strings_rescuer.xml içinde olmalı. -->
+<!-- OSP-84 (#1) / OSP-89 (#10): Saha Kurtarıcısı BLE tarama metinleri (İngilizce varsayılan). Her metin hem burada hem values-tr/strings_rescuer.xml içinde olmalı. -->
 <resources>
+    <string name="rescuer_scan_channel_name">Rescuer BLE scanning</string>
+    <string name="rescuer_scan_channel_description">Keeps offline BLE victim discovery active while the screen is locked.</string>
+    <string name="rescuer_scan_fgs_title">CONNECT rescuer scan active</string>
+    <string name="rescuer_scan_fgs_text_scanning">Listening offline for nearby SOS broadcasts.</string>
+    <string name="rescuer_scan_fgs_text_waiting_bt">Bluetooth is off. Scanning will resume when turned on.</string>
+    <string name="rescuer_scan_fgs_text_checking">Checking rescuer scan permissions.</string>
+    <string name="rescuer_scan_section_title">Offline BLE discovery</string>
+    <string name="rescuer_scan_status_idle">Scanner is off.</string>
+    <string name="rescuer_scan_status_active">Scanning active (works while screen is locked).</string>
+    <string name="rescuer_scan_counters">Captures: %1$d · Rejected: %2$d</string>
+    <string name="rescuer_scan_start_button">Start scanning</string>
+    <string name="rescuer_scan_stop_button">Stop scanning</string>
+    <string name="rescuer_scan_open_settings">Open settings</string>
+    <string name="rescuer_scan_err_permission">Bluetooth scan permission is required to detect SOS broadcasts.</string>
+    <string name="rescuer_scan_err_bluetooth_off">Bluetooth is off. Turn it on to start scanning.</string>
+    <string name="rescuer_scan_err_location_off">Location services must be on for BLE scanning on this Android version.</string>
+    <string name="rescuer_scan_err_unavailable">This device does not support Bluetooth LE scanning.</string>
+    <string name="rescuer_scan_err_start_failed">Could not start BLE scanning. Please try again.</string>
 </resources>
