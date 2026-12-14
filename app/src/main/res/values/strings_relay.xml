@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-100 (S6-1): aktarıcı (relay) modu bildirim metinleri iskeleti (İngilizce varsayılan); S6-3 servisi kullanır, S6-5 ekran metinlerini aynı dosyaya ekler. Her metin hem burada hem values-tr/strings_relay.xml içinde olmalı (RelayStringsParityTest). -->
+<resources>
+    <string name="relay_channel_name">Relay mode</string>
+    <string name="relay_notification_title">Relaying SOS signals</string>
+    <string name="relay_notification_text">Your phone forwards nearby SOS signals. Tap to manage.</string>
+    <string name="relay_notification_suspended">Relay paused: %1$s</string>
+</resources>

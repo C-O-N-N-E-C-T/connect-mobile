@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OSP-100 (S6-1): aktarıcı (relay) modu bildirim metinleri iskeleti (Türkçe). Anahtarlar values/strings_relay.xml ile aynı olmalı (RelayStringsParityTest). -->
+<resources>
+    <string name="relay_channel_name">Aktarıcı modu</string>
+    <string name="relay_notification_title">SOS sinyalleri aktarılıyor</string>
+    <string name="relay_notification_text">Telefonunuz yakındaki SOS sinyallerini iletiyor. Yönetmek için dokunun.</string>
+    <string name="relay_notification_suspended">Aktarım duraklatıldı: %1$s</string>
+</resources>

@@ -1,0 +1,253 @@
+{
+  "version": 1,
+  "vectors": [
+    {
+      "name": "t1.2-company-id-apple",
+      "companyId": "0x004C",
+      "in": "434E111234567800015001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "COMPANY_ID"
+    },
+    {
+      "name": "t1.3-magic-cx",
+      "companyId": "0xFFFF",
+      "in": "4358111234567800015001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "MAGIC"
+    },
+    {
+      "name": "t1.3-len-19",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800015001490000FFFF000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "LEN"
+    },
+    {
+      "name": "t1.3-len-21",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800015001490000FFFF0000000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "LEN"
+    },
+    {
+      "name": "t1.3-null-data",
+      "companyId": "0xFFFF",
+      "in": null,
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "MAGIC"
+    },
+    {
+      "name": "t1.3-empty-data",
+      "companyId": "0xFFFF",
+      "in": "",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "MAGIC"
+    },
+    {
+      "name": "t1.4-version-2",
+      "companyId": "0xFFFF",
+      "in": "434E211234567800015001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "VERSION"
+    },
+    {
+      "name": "t1.4-version-0",
+      "companyId": "0xFFFF",
+      "in": "434E011234567800015001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "VERSION"
+    },
+    {
+      "name": "t1.4-segidx-ge-segtotal",
+      "companyId": "0xFFFF",
+      "in": "434E151234567800015001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "SEGMENT"
+    },
+    {
+      "name": "t1.4-segtotal-zero",
+      "companyId": "0xFFFF",
+      "in": "434E101234567800015001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "SEGMENT"
+    },
+    {
+      "name": "t1.5-session-zero",
+      "companyId": "0xFFFF",
+      "in": "434E110000000000015001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "SESSION_ZERO"
+    },
+    {
+      "name": "t1.5-routing-zero",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800010001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "ROUTING_ZERO"
+    },
+    {
+      "name": "t1.5-hop-6",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800014601490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "HOPS_EXCEEDED"
+    },
+    {
+      "name": "t1.5-hop-15",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800015F01490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "HOPS_EXCEEDED"
+    },
+    {
+      "name": "t1.6-bad-magic-and-session-zero",
+      "companyId": "0xFFFF",
+      "in": "4358110000000000015001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "MAGIC"
+    },
+    {
+      "name": "t1.6-bad-version-and-hop-6",
+      "companyId": "0xFFFF",
+      "in": "434E211234567800014601490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "reject",
+      "reason": "VERSION"
+    },
+    {
+      "name": "t1.8-body-headcount-0",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800015000490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E111234567800014100490000FFFF00000000"
+    },
+    {
+      "name": "t1.8-body-battery-255",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800015001FF0000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E111234567800014101FF0000FFFF00000000"
+    },
+    {
+      "name": "t1.8-body-activity-invalid",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800015001490000FFFFC0000000",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E111234567800014101490000FFFFC0000000"
+    },
+    {
+      "name": "t1.8-body-blood-out-of-range",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800015001490000FFFF00009000",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E111234567800014101490000FFFF00009000"
+    },
+    {
+      "name": "t1.8-body-age-out-of-range",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800015001490000FFFF00000600",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E111234567800014101490000FFFF00000600"
+    },
+    {
+      "name": "t1.10-hop0-ttl5",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800015001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E111234567800014101490000FFFF00000000"
+    },
+    {
+      "name": "t1.10-hop4-ttl1",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800011401490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E111234567800010501490000FFFF00000000"
+    },
+    {
+      "name": "t1.10-hop4-ttl2",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800012401490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E111234567800011501490000FFFF00000000"
+    },
+    {
+      "name": "t1.10-hop5-ttl1",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800011501490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "drop",
+      "why": "HOP_LIMIT"
+    },
+    {
+      "name": "t1.10-hop3-ttl0",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800010301490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "drop",
+      "why": "TTL_EXHAUSTED"
+    },
+    {
+      "name": "t1.10-hop0-ttl1",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800011001490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E111234567800010101490000FFFF00000000"
+    },
+    {
+      "name": "t1.11-hl3-hop2-ttl3",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800013201490000FFFF00000000",
+      "hopLimit": 3,
+      "expect": "forward",
+      "out": "434E111234567800012301490000FFFF00000000"
+    },
+    {
+      "name": "t1.11-hl3-hop3-ttl2",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800012301490000FFFF00000000",
+      "hopLimit": 3,
+      "expect": "drop",
+      "why": "HOP_LIMIT"
+    },
+    {
+      "name": "t1.12-hop5-ttl0-ttl-first",
+      "companyId": "0xFFFF",
+      "in": "434E111234567800010501490000FFFF00000000",
+      "hopLimit": 5,
+      "expect": "drop",
+      "why": "TTL_EXHAUSTED"
+    },
+    {
+      "name": "extra-high-bytes-hop2-ttl3",
+      "companyId": "0xFFFF",
+      "in": "434E11DEADBEEFFFFF32C8649C40C87D601F65EF",
+      "hopLimit": 5,
+      "expect": "forward",
+      "out": "434E11DEADBEEFFFFF23C8649C40C87D601F65EF"
+    }
+  ]
+}
