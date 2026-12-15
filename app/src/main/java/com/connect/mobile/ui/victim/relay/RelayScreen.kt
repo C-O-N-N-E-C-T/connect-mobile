@@ -1,8 +1,12 @@
 package com.connect.mobile.ui.victim.relay
 
 import android.app.Activity
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -34,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.connect.mobile.R
@@ -90,21 +96,49 @@ fun RelayRoute(viewModel: RelaySettingsViewModel, onClose: () -> Unit, modifier:
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    LifecycleResumeEffect(viewModel) {
+    // Ekran açıkken bildirim panelinden Bluetooth açıp kapamak onPause üretmez; yayını dinleyerek tazelenir
+    // (hazırlık ekranıyla aynı yaklaşım). Aksi halde eski "Bluetooth kapalı" uyarısı ekranda kalır.
+    LifecycleResumeEffect(viewModel, context) {
         viewModel.refresh()
-        onPauseOrDispose { }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) = viewModel.refresh()
+        }
+        val registered = try {
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            true
+        } catch (e: RuntimeException) {
+            // Kayıt olmazsa onResume yenilemesi yedektir.
+            false
+        }
+        onPauseOrDispose {
+            if (registered) {
+                try {
+                    context.unregisterReceiver(receiver)
+                } catch (e: IllegalArgumentException) {
+                    // Zaten kaldırılmış.
+                }
+            }
+        }
     }
 
+    // İstekten ÖNCEKİ rationale: geri tuşuyla kapatılan ilk diyaloğu kalıcı retten ayırmak için
+    // (RelayPermissions.isPermanentlyDenied).
+    var rationaleBefore by remember { mutableStateOf(emptySet<String>()) }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
-        val activity = context.findActivity()
         val denied = result.filterValues { granted -> !granted }.keys
-        // Reddedilen ve sistemin artık açıklama göstermeyeceği izin: diyalog bir daha açılmaz (kalıcı ret).
-        val permanentlyDenied = activity != null && denied.any { permission ->
-            !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
-        }
-        viewModel.onPermissionResult(permanentlyDenied)
+        viewModel.onPermissionResult(
+            requested = result.keys,
+            denied = denied,
+            rationaleBefore = rationaleBefore,
+            rationaleAfter = context.permissionsWithRationale(denied),
+        )
     }
 
     RelayScreen(
@@ -113,7 +147,10 @@ fun RelayRoute(viewModel: RelaySettingsViewModel, onClose: () -> Unit, modifier:
         onAcceptConsent = viewModel::acceptConsent,
         onSetEnabled = viewModel::setEnabled,
         onWithdrawConsent = viewModel::withdrawConsent,
-        onRequestPermissions = { permissionLauncher.launch(state.missingPermissions.toTypedArray()) },
+        onRequestPermissions = {
+            rationaleBefore = context.permissionsWithRationale(state.missingPermissions)
+            permissionLauncher.launch(state.missingPermissions.toTypedArray())
+        },
         onOpenSettings = {
             launchSettings(context, SettingsTarget.APP_DETAILS) { intent -> context.startActivity(intent) }
         },
@@ -352,7 +389,7 @@ private fun ControlPage(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             Text(
-                text = entryBlockText(block),
+                text = entryBlockText(block, state.missingPermissions),
                 style = MaterialTheme.typography.bodyMedium,
                 color = ConnectPalette.WarningText,
             )
@@ -419,7 +456,7 @@ private fun StatusCard(state: RelayUiState) {
 internal fun relayStatusText(state: RelayUiState): String {
     val relay = state.relayState
     if (relay == RelayState.Off && state.missingPermissions.isNotEmpty()) {
-        return stringResource(R.string.relay_status_permission)
+        return permissionText(state.missingPermissions)
     }
     return when (relay) {
         RelayState.Off -> stringResource(R.string.relay_status_off)
@@ -431,19 +468,33 @@ internal fun relayStatusText(state: RelayUiState): String {
                 ?: stringResource(R.string.relay_status_battery_unknown)
             SuspendReason.BATTERY_UNKNOWN -> stringResource(R.string.relay_status_battery_unknown)
             SuspendReason.BLUETOOTH_OFF -> stringResource(R.string.relay_status_bt_off)
-            SuspendReason.PERMISSION_MISSING -> stringResource(R.string.relay_status_permission)
+            SuspendReason.PERMISSION_MISSING -> permissionText(state.missingPermissions)
             SuspendReason.OWN_SOS -> stringResource(R.string.relay_status_own_sos)
             SuspendReason.ADVERTISER_ERROR, SuspendReason.SCANNER_ERROR -> stringResource(R.string.relay_status_error)
         }
     }
 }
 
+/** Eksik izne göre metin: yalnızca bildirim izni eksikse "bildirim izni", aksi halde "Bluetooth izni". */
 @Composable
-private fun entryBlockText(block: EntryBlock): String = when (block) {
+private fun permissionText(missing: List<String>): String = if (RelayPermissions.onlyNotificationsMissing(missing)) {
+    stringResource(R.string.relay_status_notification_permission)
+} else {
+    stringResource(R.string.relay_status_permission)
+}
+
+@Composable
+private fun entryBlockText(block: EntryBlock, missing: List<String>): String = when (block) {
     is EntryBlock.BatteryLow -> stringResource(R.string.relay_entry_battery, RelayBatteryPolicy.ENTRY_PCT, block.pct)
     EntryBlock.BatteryUnknown -> stringResource(R.string.relay_status_battery_unknown)
     EntryBlock.BluetoothOff -> stringResource(R.string.relay_status_bt_off)
-    EntryBlock.Permissions -> stringResource(R.string.relay_status_permission)
+    EntryBlock.Permissions -> permissionText(missing)
+}
+
+/** Sistemin açıklama göstereceği (henüz kalıcı reddedilmemiş) izinler. Activity yoksa boş. */
+private fun Context.permissionsWithRationale(permissions: Collection<String>): Set<String> {
+    val activity = findActivity() ?: return emptySet()
+    return permissions.filterTo(mutableSetOf()) { ActivityCompat.shouldShowRequestPermissionRationale(activity, it) }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

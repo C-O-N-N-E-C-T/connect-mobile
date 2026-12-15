@@ -22,4 +22,21 @@ object RelayPermissions {
 
     /** [granted] içinde olmayan zorunlu izinler, istek sırasıyla. */
     fun missing(sdkInt: Int, granted: Set<String>): List<String> = required(sdkInt).filterNot { it in granted }
+
+    /** Eksik olan yalnızca bildirim izni mi (durum metni "bildirim izni gerekli" olur). */
+    fun onlyNotificationsMissing(missing: Collection<String>): Boolean =
+        missing.isNotEmpty() && missing.all { it == ReadinessPermissions.POST_NOTIFICATIONS }
+
+    /**
+     * Reddedilen bir izin kalıcı ret mi ("Ayarları aç")? `shouldShowRequestPermissionRationale` tek başına
+     * ayırt edemez: ilk diyalog geri tuşuyla kapatılınca da, kalıcı retten sonra da false döner.
+     *
+     * - Sonra true: sistem yine soracak, kalıcı değil.
+     * - Önce true, sonra false: kullanıcı ikinci kez reddetti, sistem artık sormaz.
+     * - Önce ve sonra false: bu ekranda daha önce istenmediyse ilk istek sayılır (ilk diyalog geri tuşuyla
+     *   kapatıldı olabilir), kalıcı değil. Daha önce de istendiyse kalıcı sayılır. Bilinen sınır: diyalog art
+     *   arda iki kez geri tuşuyla kapatılırsa "Ayarları aç" çıkar; oradan da izin verilebilir.
+     */
+    fun isPermanentlyDenied(rationaleBefore: Boolean, rationaleAfter: Boolean, askedBefore: Boolean): Boolean =
+        !rationaleAfter && (rationaleBefore || askedBefore)
 }

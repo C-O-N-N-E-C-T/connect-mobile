@@ -167,10 +167,23 @@ class RelayScreenTest {
         assertFalse(rig.store.state.value.enabled)
         composeTestRule.onNodeWithTag(RELAY_SWITCH_TAG).assertIsOff()
 
-        composeTestRule.runOnIdle { rig.viewModel.onPermissionResult(permanentlyDenied = true) }
+        val scan = setOf(ReadinessPermissions.BLUETOOTH_SCAN)
+        composeTestRule.runOnIdle {
+            rig.viewModel.onPermissionResult(scan, scan, rationaleBefore = scan, rationaleAfter = emptySet())
+        }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText(text(R.string.relay_open_settings)).performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.relay_grant_permission)).assertDoesNotExist()
+    }
+
+    /** İnceleme (Kerem): yalnız bildirim izni eksikken "Bluetooth izni" değil "bildirim izni" yazar. */
+    @Test fun onlyNotificationPermissionMissingShowsNotificationText() {
+        val probe = FakeRelayProbe(granted = ReadinessPermissions.PROBED.toSet() - ReadinessPermissions.POST_NOTIFICATIONS)
+        val rig = RelayRig(settings = InMemoryRelayConsentStore.CONSENTED, probe = probe)
+        show(rig)
+        composeTestRule.onNodeWithTag(RELAY_STATUS_TAG).performScrollTo()
+            .assert(hasText(text(R.string.relay_status_notification_permission)))
+        composeTestRule.onNodeWithText(text(R.string.relay_status_permission)).assertDoesNotExist()
     }
 
     /** AC-S6-5.4: pil %19'da anahtar açılmaz ve giriş mesajı yüzdeyi gösterir. */

@@ -14,7 +14,10 @@ import com.connect.mobile.relay.RelayConsentStore
 import com.connect.mobile.relay.RelayEvent
 import com.connect.mobile.relay.RelaySettings
 import com.connect.mobile.relay.RelayState
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,15 +55,19 @@ class RelaySettingsViewModelTest {
         val state = MutableStateFlow(initial)
         var failNext = 0
         val eventsAtWrite = mutableListOf<Int>()
+
+        /** Doluysa yazma diske işlendikten SONRA bu kapı açılana kadar bekler (DataStore'un geç dönüşü). */
+        var gateAfterWrite: CompletableDeferred<Unit>? = null
         override val settings: Flow<RelaySettings> = state
 
-        private fun write(block: (RelaySettings) -> RelaySettings) {
+        private suspend fun write(block: (RelaySettings) -> RelaySettings) {
             if (failNext > 0) {
                 failNext--
                 throw IOException("disk full")
             }
             state.value = block(state.value)
             eventsAtWrite += controller?.events?.size ?: 0
+            gateAfterWrite?.await()
         }
 
         override suspend fun giveConsent(nowMs: Long) =
@@ -195,7 +202,9 @@ class RelaySettingsViewModelTest {
     /** AC-S6-5.7: kalıcı ret bilgisi izin hâlâ eksikse tutulur, izin verilince düşer. */
     @Test fun permanentDenialIsKeptOnlyWhilePermissionMissing() = runTest(dispatcher) {
         val r = rig(settings = consented, facts = ready(34).without(ReadinessPermissions.BLUETOOTH_SCAN))
-        r.vm.onPermissionResult(permanentlyDenied = true)
+        val scan = setOf(ReadinessPermissions.BLUETOOTH_SCAN)
+        // Kullanıcı daha önce bir kez reddetmişti (önce true), şimdi yine reddetti (sonra false): kalıcı.
+        r.vm.onPermissionResult(scan, scan, rationaleBefore = scan, rationaleAfter = emptySet())
         advanceUntilIdle()
         assertTrue(r.vm.uiState.value.permissionsPermanentlyDenied)
         r.probe.facts = ready(34)
@@ -203,6 +212,35 @@ class RelaySettingsViewModelTest {
         advanceUntilIdle()
         assertFalse(r.vm.uiState.value.permissionsPermanentlyDenied)
         assertTrue(r.vm.uiState.value.missingPermissions.isEmpty())
+    }
+
+    /**
+     * İnceleme (Kerem, A8): ilk izin diyaloğu geri tuşuyla kapatılınca rationale önce de sonra da false gelir;
+     * bu kalıcı ret DEĞİLDİR, "İzin ver" kalır. Aynı izin bu ekranda yeniden istenip yine false/false gelirse
+     * sistem artık diyalog göstermiyordur: "Ayarları aç".
+     */
+    @Test fun backDismissOfFirstDialogIsNotPermanentDenial() = runTest(dispatcher) {
+        val r = rig(settings = consented, facts = ready(34).without(ReadinessPermissions.BLUETOOTH_SCAN))
+        val scan = setOf(ReadinessPermissions.BLUETOOTH_SCAN)
+        r.vm.onPermissionResult(scan, scan, rationaleBefore = emptySet(), rationaleAfter = emptySet())
+        advanceUntilIdle()
+        assertFalse(r.vm.uiState.value.permissionsPermanentlyDenied)
+
+        r.vm.onPermissionResult(scan, scan, rationaleBefore = emptySet(), rationaleAfter = emptySet())
+        advanceUntilIdle()
+        assertTrue(r.vm.uiState.value.permissionsPermanentlyDenied)
+    }
+
+    /** A8 olağan akış: ilk ret (sonra true) kalıcı değil; ikinci ret (önce true, sonra false) kalıcı. */
+    @Test fun secondDenialBecomesPermanent() = runTest(dispatcher) {
+        val r = rig(settings = consented, facts = ready(34).without(ReadinessPermissions.BLUETOOTH_SCAN))
+        val scan = setOf(ReadinessPermissions.BLUETOOTH_SCAN)
+        r.vm.onPermissionResult(scan, scan, rationaleBefore = emptySet(), rationaleAfter = scan)
+        advanceUntilIdle()
+        assertFalse(r.vm.uiState.value.permissionsPermanentlyDenied)
+        r.vm.onPermissionResult(scan, scan, rationaleBefore = scan, rationaleAfter = emptySet())
+        advanceUntilIdle()
+        assertTrue(r.vm.uiState.value.permissionsPermanentlyDenied)
     }
 
     /** FR-RL-01: Bluetooth kapalıyken giriş yok. */
@@ -386,5 +424,36 @@ class RelaySettingsViewModelTest {
         r.controller.setState(RelayState.Active(7, 0, 0))
         advanceUntilIdle()
         assertEquals(RelayState.Active(7, 0, 0), r.vm.uiState.value.relayState)
+    }
+
+    /**
+     * İnceleme (Kerem, madde 1): onay geri çekilip ekran hemen kapatılırsa (viewModelScope iptal) yazma diske
+     * işlenmiş olur; ConsentWithdrawn yine de denetleyiciye gitmelidir (yazma + bildirim birlikte, NonCancellable).
+     */
+    @Test fun withdrawStillNotifiesWhenScreenClosesMidWrite() = runTest(dispatcher) {
+        val r = rig(settings = consented.copy(enabled = true))
+        val gate = CompletableDeferred<Unit>()
+        r.store.gateAfterWrite = gate
+        r.vm.withdrawConsent()
+        advanceUntilIdle()
+        assertFalse(r.store.state.value.hasConsent) // diske işlendi, dönüş bekleniyor
+        r.vm.viewModelScope.cancel() // ekran kapandı (onCleared)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf<RelayEvent>(RelayEvent.ConsentWithdrawn), r.controller.events)
+    }
+
+    /** Aynı koruma kapatmada: Disable kaybolmaz. */
+    @Test fun disableStillNotifiesWhenScreenClosesMidWrite() = runTest(dispatcher) {
+        val r = rig(settings = consented.copy(enabled = true))
+        val gate = CompletableDeferred<Unit>()
+        r.store.gateAfterWrite = gate
+        r.vm.setEnabled(false)
+        advanceUntilIdle()
+        r.vm.viewModelScope.cancel()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(r.store.state.value.enabled)
+        assertEquals(listOf<RelayEvent>(RelayEvent.Disable), r.controller.events)
     }
 }

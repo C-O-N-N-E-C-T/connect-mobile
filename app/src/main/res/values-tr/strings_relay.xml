@@ -24,6 +24,7 @@
     <string name="relay_status_battery_unknown">Duraklatıldı: pil seviyesi okunamıyor</string>
     <string name="relay_status_bt_off">Duraklatıldı: Bluetooth kapalı</string>
     <string name="relay_status_permission">Duraklatıldı: Bluetooth izni gerekli</string>
+    <string name="relay_status_notification_permission">Duraklatıldı: bildirim izni gerekli</string>
     <string name="relay_status_own_sos">SOS\'unuz sürerken duraklatıldı</string>
     <string name="relay_status_error">Duraklatıldı: Bluetooth hatası. Aktarımı kapatıp açmayı deneyin.</string>
     <string name="relay_entry_battery">Aktarıcı modunu açmak için pili en az %%%1$d\'ye şarj edin (şu an %%%2$d).</string>

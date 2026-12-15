@@ -24,6 +24,7 @@
     <string name="relay_status_battery_unknown">Paused: battery level unavailable</string>
     <string name="relay_status_bt_off">Paused: Bluetooth is off</string>
     <string name="relay_status_permission">Paused: Bluetooth permission needed</string>
+    <string name="relay_status_notification_permission">Paused: notification permission needed</string>
     <string name="relay_status_own_sos">Paused during your SOS</string>
     <string name="relay_status_error">Paused: Bluetooth error. Try turning relay off and on.</string>
     <string name="relay_entry_battery">Charge to at least %1$d%% to turn on relay mode (now %2$d%%).</string>

@@ -12,6 +12,7 @@ import com.connect.mobile.relay.RelaySettings
 import com.connect.mobile.relay.RelayState
 import com.connect.mobile.sos.broadcast.BatteryReader
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** OSP-104 (S6-5): anahtar açılmak istendiğinde aktarıcıya girişi engelleyen ön koşul (FR-RL-01). */
 sealed interface EntryBlock {
@@ -66,6 +68,10 @@ data class RelayUiState(
  * hiçbir olay gitmez ve ekran depodaki önceki durumu göstermeye devam eder (AC-S6-5.9). Bir sonraki
  * başarılı yazma hatayı temizler.
  *
+ * Yazma ve bildirim [NonCancellable] içinde birlikte tamamlanır ([guarded]): kullanıcı onayı geri çekip ekranı
+ * hemen kapatsa ve ViewModel temizlense bile "onay silindi ama ConsentWithdrawn gitmedi" durumu oluşmaz.
+ * Süreç tamamen öldürülürse bu sınıf bir şey yapamaz; gerçek denetleyici (S6-4) açılışta onayı depodan okumalıdır.
+ *
  * Bu sınıf `relay/` yerine `ui/victim/relay/` altındadır: `relay/` çekirdeği saf Kotlin olmak zorundadır
  * (S6-1 `RelayPurityTest`), ViewModel ise androidx ve uygulama portlarına bağlıdır.
  *
@@ -97,6 +103,9 @@ class RelaySettingsViewModel(
 
     /** Yazma + bildirim çiftleri sırayla çalışır; iki dokunuş birbirinin arasına girmez. */
     private val writeLock = Mutex()
+
+    /** Bu ekranda daha önce istenmiş izinler (kalıcı ret tahmini için; [RelayPermissions.isPermanentlyDenied]). */
+    private val askedPermissions = mutableSetOf<String>()
 
     val uiState: StateFlow<RelayUiState> = combine(settings, controller.state, local) { s, relay, l ->
         RelayUiState(
@@ -135,8 +144,25 @@ class RelaySettingsViewModel(
         }
     }
 
-    /** İzin isteği sonucu. [permanentlyDenied]: reddedildi ve sistem artık diyalog göstermeyecek. */
-    fun onPermissionResult(permanentlyDenied: Boolean) {
+    /**
+     * İzin isteği sonucu. [rationaleBefore] / [rationaleAfter]: istekten önce ve sonra
+     * `shouldShowRequestPermissionRationale` true olan izinler. Diyaloğu geri tuşuyla kapatmak kalıcı ret sayılmaz
+     * ("İzin ver" kalır); kural [RelayPermissions.isPermanentlyDenied]'da.
+     */
+    fun onPermissionResult(
+        requested: Collection<String>,
+        denied: Set<String>,
+        rationaleBefore: Set<String>,
+        rationaleAfter: Set<String>,
+    ) {
+        val permanentlyDenied = denied.any { p ->
+            RelayPermissions.isPermanentlyDenied(
+                rationaleBefore = p in rationaleBefore,
+                rationaleAfter = p in rationaleAfter,
+                askedBefore = p in askedPermissions,
+            )
+        }
+        askedPermissions += requested
         refresh()
         local.update {
             it.copy(permissionsPermanentlyDenied = permanentlyDenied && it.missingPermissions.isNotEmpty())
@@ -147,46 +173,46 @@ class RelaySettingsViewModel(
      * "Kabul et ve devam et": onay yazılır, anahtar KAPALI kalır (depo onayla birlikte kapatır). Aktarım ancak
      * kullanıcı anahtarı ayrıca açınca başlar; denetleyiciye burada olay gitmez (açık rıza, T-5.9).
      */
-    fun acceptConsent() {
-        viewModelScope.launch {
-            writeLock.withLock { persist { store.giveConsent(nowMs()) } }
-        }
+    fun acceptConsent() = guarded {
+        persist { store.giveConsent(nowMs()) }
     }
 
     /**
      * Anahtar. Açarken: onay yoksa hiçbir şey yapılmaz (T-5.3); ön koşul eksikse yazılmaz, olay gitmez ve
      * [RelayUiState.entryBlocked] gösterilir (AC-S6-5.4, AC-S6-5.7). Kapatma her zaman yazılır.
      */
-    fun setEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            writeLock.withLock {
-                if (enabled) {
-                    if (!store.settings.first().hasConsent) return@withLock
-                    val block = entryBlock()
-                    if (block != null) {
-                        local.update { it.copy(entryBlocked = block) }
-                        return@withLock
-                    }
-                    if (!persist { store.setEnabled(true) }) return@withLock
-                    local.update { it.copy(entryBlocked = null) }
-                    controller.send(RelayEvent.Enable)
-                } else {
-                    if (!persist { store.setEnabled(false) }) return@withLock
-                    local.update { it.copy(entryBlocked = null) }
-                    controller.send(RelayEvent.Disable)
-                }
+    fun setEnabled(enabled: Boolean) = guarded {
+        if (enabled) {
+            if (!store.settings.first().hasConsent) return@guarded
+            val block = entryBlock()
+            if (block != null) {
+                local.update { it.copy(entryBlocked = block) }
+                return@guarded
             }
+            if (!persist { store.setEnabled(true) }) return@guarded
+            local.update { it.copy(entryBlocked = null) }
+            controller.send(RelayEvent.Enable)
+        } else {
+            if (!persist { store.setEnabled(false) }) return@guarded
+            local.update { it.copy(entryBlocked = null) }
+            controller.send(RelayEvent.Disable)
         }
     }
 
     /** Onayı geri çeker (onay diyaloğundan sonra çağrılır). Önce depo, sonra ConsentWithdrawn (H4 / S5). */
-    fun withdrawConsent() {
+    fun withdrawConsent() = guarded {
+        if (!persist { store.withdrawConsent() }) return@guarded
+        local.update { it.copy(entryBlocked = null) }
+        controller.send(RelayEvent.ConsentWithdrawn)
+    }
+
+    /**
+     * Yazma + bildirim çiftini sırayla ve iptal edilemez çalıştırır (OSP-91 `persistThenNotify` ile aynı koruma):
+     * ekran kapanıp viewModelScope iptal edilse de başlamış iş yarıda kalmaz.
+     */
+    private fun guarded(block: suspend () -> Unit) {
         viewModelScope.launch {
-            writeLock.withLock {
-                if (!persist { store.withdrawConsent() }) return@withLock
-                local.update { it.copy(entryBlocked = null) }
-                controller.send(RelayEvent.ConsentWithdrawn)
-            }
+            withContext(NonCancellable) { writeLock.withLock { block() } }
         }
     }
 
