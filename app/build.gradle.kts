@@ -93,9 +93,13 @@ room {
 // backend de aynı dosyayı okur). Mutlak yol sistem özelliğiyle verilir ki test çalışma dizininden bağımsız
 // olsun; dosya girdi olarak bildirilir ki değiştiğinde testler önbellekten gelmeyip yeniden koşsun.
 val sosTestVectors = rootProject.file("protocol/test-vectors.json")
+// OSP-100: relay vektör dosyası (protocol/relay-test-vectors.json) aynı desenle verilir; değişince testler yeniden koşsun.
+val relayTestVectors = rootProject.file("protocol/relay-test-vectors.json")
 tasks.withType<Test>().configureEach {
     inputs.file(sosTestVectors).withPropertyName("sosTestVectors").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("connect.sosTestVectors", sosTestVectors.absolutePath)
+    inputs.file(relayTestVectors).withPropertyName("relayTestVectors").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("connect.relayTestVectors", relayTestVectors.absolutePath)
 }
 
 dependencies {
