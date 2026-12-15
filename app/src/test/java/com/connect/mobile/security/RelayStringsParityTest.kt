@@ -45,6 +45,31 @@ class RelayStringsParityTest {
         assertTrue("eksik: ${required - en.keys}", en.keys.containsAll(required))
     }
 
+    /** OSP-104 (S6-5, T-5.11, AC-S6-5.2): onay ve durum ekranının anahtarları iki dilde de var. */
+    @Test fun s65ScreenKeysExist() {
+        val required = setOf(
+            "relay_title", "relay_intro",
+            "relay_risk_unencrypted", "relay_risk_public", "relay_risk_battery",
+            "relay_risk_no_guarantee", "relay_risk_own_sos",
+            "relay_consent_checkbox", "relay_consent_accept", "relay_switch",
+            "relay_status_off", "relay_status_starting", "relay_status_active",
+            "relay_status_battery_low", "relay_status_battery_unknown", "relay_status_bt_off",
+            "relay_status_permission", "relay_status_own_sos", "relay_status_error",
+            "relay_entry_battery", "relay_grant_permission", "relay_open_settings",
+            "relay_withdraw", "relay_withdraw_dialog_title", "relay_withdraw_dialog_text",
+            "relay_view_disclosure", "relay_save_error", "relay_home_tile", "relay_home_tile_desc",
+        )
+        assertTrue("EN eksik: ${required - en.keys}", en.keys.containsAll(required))
+        assertTrue("TR eksik: ${required - tr.keys}", tr.keys.containsAll(required))
+    }
+
+    /** OSP-104 (T-5.11): TR metni EN'in kopyası değil (çevrilmemiş metin kalmasın). Özel adlar hariç. */
+    @Test fun trIsTranslated() {
+        val properNouns = emptySet<String>()
+        val untranslated = en.keys.filter { k -> k !in properNouns && tr[k] == en[k] }
+        assertTrue("TR'de EN ile aynı kalan metinler: $untranslated", untranslated.isEmpty())
+    }
+
     @Test fun noEmptyText() {
         val empty = en.filterValues { it.isBlank() }.keys.map { "values/$it" } +
             tr.filterValues { it.isBlank() }.keys.map { "values-tr/$it" }

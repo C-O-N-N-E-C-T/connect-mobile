@@ -3,6 +3,7 @@ package com.connect.mobile
 import android.content.Context
 import android.os.Build
 import androidx.datastore.dataStoreFile
+import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -41,6 +42,10 @@ import com.connect.mobile.data.supabase.NotConfiguredAuthGateway
 import com.connect.mobile.data.supabase.SupabaseAuthGateway
 import com.connect.mobile.data.supabase.SupabaseKtAuthGateway
 import com.connect.mobile.readiness.ReadinessProbe
+import com.connect.mobile.relay.FakeRelayController
+import com.connect.mobile.relay.RelayConsentStore
+import com.connect.mobile.relay.RelayController
+import com.connect.mobile.relay.system.DataStoreRelayConsentStore
 import com.connect.mobile.readiness.StandbyReadiness
 import com.connect.mobile.readiness.system.AndroidReadinessProbe
 import com.connect.mobile.rescuer.scan.FileObservationLogSink
@@ -50,6 +55,7 @@ import com.connect.mobile.rescuer.scan.ScanPacketProcessor
 import com.connect.mobile.rescuer.scan.system.AndroidBleScanner
 import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanHost
 import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanProbe
+import com.connect.mobile.sos.broadcast.system.AndroidBatteryReader
 import com.connect.mobile.sos.standby.StandbyModule
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sos.SosEvent
@@ -67,6 +73,7 @@ import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.RescuerAuthViewModel
 import com.connect.mobile.ui.mission.RescuerScanViewModel
+import com.connect.mobile.ui.victim.relay.RelaySettingsViewModel
 import com.connect.mobile.util.AppLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -149,6 +156,26 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
     }
 
     fun newVictimProfileViewModel() = VictimProfileViewModel(store = victimProfileStore, sos = sosController)
+
+    // OSP-104 (S6-5): aktarıcı denetleyicisi. S6-4 gelene kadar SAHTE (tarama/yayın yok); S6-4 gerçeğini buraya
+    // takar, arayüz değişmez. Süreç başına tek örnek: ekran kapanıp açılınca durum korunur.
+    val relayController: RelayController by lazy { FakeRelayController() }
+
+    // OSP-104 (S6-5): aktarıcı onayı ve anahtarı (files/datastore/relay_prefs.preferences_pb). Şifresiz: kişisel
+    // ya da sağlık verisi yok, yalnızca onay sürümü/zamanı ve anahtar.
+    private val relayConsentStore: RelayConsentStore by lazy {
+        DataStoreRelayConsentStore.create(
+            produceFile = { appContext.preferencesDataStoreFile(DataStoreRelayConsentStore.FILE_NAME) },
+            log = log,
+        )
+    }
+
+    fun newRelaySettingsViewModel() = RelaySettingsViewModel(
+        controller = relayController,
+        store = relayConsentStore,
+        battery = AndroidBatteryReader(appContext),
+        probe = readinessProbe,
+    )
 
     private val autoRefreshController = AutoRefreshController(networkMonitor.isOnline, isForeground)
         .also { it.start(appScope) }

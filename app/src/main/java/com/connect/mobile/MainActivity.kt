@@ -22,6 +22,7 @@ import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.theme.ConnectTheme
 import com.connect.mobile.ui.victim.VictimRoute
+import com.connect.mobile.ui.victim.relay.RelaySettingsViewModel
 import com.connect.mobile.victim.profile.VictimProfileViewModel
 import com.connect.mobile.ui.rescuer.victims.DebugVictimSeedButton
 
@@ -63,11 +64,16 @@ class MainActivity : FragmentActivity() {
                         val profileViewModel: VictimProfileViewModel = viewModel(
                             factory = viewModelFactory { initializer { container.newVictimProfileViewModel() } },
                         )
+                        // OSP-104 (S6-5): aktarıcı onayı ve anahtarı (yalnızca Afetzede dalında oluşur).
+                        val relayViewModel: RelaySettingsViewModel = viewModel(
+                            factory = viewModelFactory { initializer { container.newRelaySettingsViewModel() } },
+                        )
                         Scaffold { padding ->
                             VictimRoute(
                                 sosViewModel = sosViewModel,
                                 readinessViewModel = readinessViewModel,
                                 profileViewModel = profileViewModel,
+                                relayViewModel = relayViewModel,
                                 onChangeMode = { onChangeMode() },
                                 modifier = Modifier.padding(padding).consumeWindowInsets(padding),
                             )

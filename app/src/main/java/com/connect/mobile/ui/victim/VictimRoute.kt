@@ -29,6 +29,8 @@ import com.connect.mobile.ui.readiness.StandbyControls
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.sos.VictimSosRoute
 import com.connect.mobile.ui.victim.profile.VictimProfileScreen
+import com.connect.mobile.ui.victim.relay.RelayRoute
+import com.connect.mobile.ui.victim.relay.RelaySettingsViewModel
 import com.connect.mobile.victim.profile.VictimProfileViewModel
 
 /** Afetzede modunun ana yığını: ana ekran (kök) ve hazırlık listesi (üstünde). */
@@ -43,6 +45,10 @@ private enum class VictimScreen { HOME, CHECKLIST }
  * SOS kontrolcüsüne bildirilir. Geri sayım ("İyi misiniz?") başlarsa profil otomatik kapanır; bu ekran hiçbir
  * zaman profilin arkasında kalmaz.
  *
+ * OSP-104 (S6-5): aktarıcı modu da aynı desende bir penceredir, ama yalnızca SOS Off / Standby iken açılır
+ * (giriş kutusu yalnızca ana ekranda). SOS boşta olmaktan çıkarsa (geri sayım ya da aktif SOS) pencere
+ * kapanır (K4, AC-S6-5.8).
+ *
  * SOS önceliği: liste yalnızca SOS durumu Off veya Standby iken çizilir. Liste açıkken geri sayım başlarsa
  * aynı kompozisyonda [VictimSosRoute]'a geçilir (animasyonsuz) ve kayıtlı bayrak sıfırlanır.
  */
@@ -51,6 +57,7 @@ fun VictimRoute(
     sosViewModel: SosViewModel,
     readinessViewModel: ReadinessViewModel,
     profileViewModel: VictimProfileViewModel,
+    relayViewModel: RelaySettingsViewModel,
     onChangeMode: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -58,6 +65,8 @@ fun VictimRoute(
     val sosIdle = sosState is SosState.Off || sosState is SosState.Standby
     var checklistRequested by rememberSaveable { mutableStateOf(false) }
     var profileRequested by rememberSaveable { mutableStateOf(false) }
+    var relayRequested by rememberSaveable { mutableStateOf(false) }
+    val showRelay = relayRequested && sosIdle
     // SOS, Off/Standby dışına çıktı mı (geri dönüşte de bayrak bir kez daha sıfırlanır).
     var leftIdle by rememberSaveable { mutableStateOf(false) }
     val showChecklist = checklistRequested && sosIdle
@@ -67,6 +76,7 @@ fun VictimRoute(
         if (!sosIdle || leftIdle) {
             // Geri sayım/aktif SOS başladı ya da bitti: liste kapanır, "İyiyim" ana ekrana döner.
             checklistRequested = false
+            relayRequested = false
             readinessViewModel.clearBlocked()
         }
         leftIdle = !sosIdle
@@ -89,7 +99,13 @@ fun VictimRoute(
     }
     val openProfile = { profileRequested = true }
     val closeProfile = { profileRequested = false }
+    val openRelay = {
+        val now = sosViewModel.state.value
+        if (now is SosState.Off || now is SosState.Standby) relayRequested = true
+    }
+    val closeRelay = { relayRequested = false }
     BackHandler(enabled = showChecklist, onBack = closeChecklist)
+    BackHandler(enabled = showRelay, onBack = closeRelay)
     BackHandler(enabled = profileRequested, onBack = closeProfile)
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -102,7 +118,7 @@ fun VictimRoute(
             },
             label = "victim-route",
             // Profil penceresi açıkken arka plan (ör. aktif SOS ve "SOS'u durdur") ekran okuyucuya görünmez.
-            modifier = if (profileRequested) Modifier.clearAndSetSemantics { } else Modifier,
+            modifier = if (profileRequested || showRelay) Modifier.clearAndSetSemantics { } else Modifier,
         ) { current ->
             when (current) {
                 VictimScreen.CHECKLIST -> ReadinessScreen(
@@ -129,9 +145,27 @@ fun VictimRoute(
                         VictimHomeActions(
                             onChecklist = openChecklist,
                             onProfile = openProfile,
+                            onRelay = openRelay,
                         )
                     },
                 )
+            }
+        }
+
+        // Aktarıcı penceresi: yalnızca ana ekranın (Off / Standby) üstünde; profil açılırsa onun altında kalır.
+        AnimatedContent(
+            targetState = showRelay,
+            transitionSpec = modalTransition<Boolean> { it },
+            label = "victim-relay",
+            modifier = if (profileRequested) Modifier.clearAndSetSemantics { } else Modifier,
+        ) { open ->
+            if (open) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ScrimBlockingTouches()
+                    ModalSheet {
+                        RelayRoute(viewModel = relayViewModel, onClose = closeRelay)
+                    }
+                }
             }
         }
 
@@ -143,21 +177,7 @@ fun VictimRoute(
         ) { open ->
             if (open) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Pencerenin ALTINDA kardeş katman: pencere kendi dokunuşlarını alır; pencerenin dışına ya da
-                    // içindeki boş yerlere (ör. başlık şeridi) yapılan dokunuşlar bu katmanda tükenir ve arkadaki
-                    // ekrana ("SOS'u durdur" gibi) geçmez. Ebeveyn değil kardeş: pencere içindeki düğmeler bozulmaz.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(ConnectPalette.Text.copy(alpha = 0.32f))
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        awaitPointerEvent().changes.forEach { it.consume() }
-                                    }
-                                }
-                            },
-                    )
+                    ScrimBlockingTouches()
                     ModalSheet {
                         VictimProfileScreen(viewModel = profileViewModel, onBack = closeProfile)
                     }
@@ -165,4 +185,25 @@ fun VictimRoute(
             }
         }
     }
+}
+
+/**
+ * Pencerenin ALTINDA kardeş katman: pencere kendi dokunuşlarını alır; pencerenin dışına ya da içindeki boş
+ * yerlere (ör. başlık şeridi) yapılan dokunuşlar bu katmanda tükenir ve arkadaki ekrana ("SOS'u durdur" gibi)
+ * geçmez. Ebeveyn değil kardeş: pencere içindeki düğmeler bozulmaz. Profil ve aktarıcı pencereleri kullanır.
+ */
+@Composable
+private fun ScrimBlockingTouches() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ConnectPalette.Text.copy(alpha = 0.32f))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            },
+    )
 }
