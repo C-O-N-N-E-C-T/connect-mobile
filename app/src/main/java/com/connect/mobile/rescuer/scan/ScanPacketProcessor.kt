@@ -25,6 +25,7 @@ data class CopyKey(val key: ScanKey, val direct: Boolean)
  *   (FIRST_RECEPTION / SEQ_UPDATE / STALE_SEQ), sonraki her yakalama RSSI_SAMPLE'dır.
  * - [seenCopies] ([CopyKey]): bastırmaya karar verir; 30 sn aralık her kopya sınıfı (doğrudan / aktarılmış) için
  *   ayrı işler. Böylece aktarılmış kopyadan sonra gelen doğrudan kopya kaybolmaz (RSSI_SAMPLE olarak kaydedilir).
+ * - Her kopya (bastırılan dahil) iki önbellekte de LRU sırasını tazeler; sürekli duyulan örnek önbellekte kalır.
  *
  * Saf Kotlin'dir (`android.*` import'u yoktur) ve tüm çağrılar [Mutex] ile sıralanır; DB
  * yazımı başarısız olursa iki önbellek de güncellenmez ki sonraki tarama denemesi kaybı telafi edebilsin.
@@ -83,6 +84,10 @@ class ScanPacketProcessor(
                 val packet = decoded.packet
                 val key = ScanKey(packet.sessionId, packet.seqNum, packet.segIdx)
                 val copyKey = CopyKey(key, direct = packet.hopCount == 0)
+                // Bastırma kontrolünden önce okunur: bastırılan kopya da örneğin LRU sırasını tazeler, böylece hâlâ
+                // duyulan örnek araya giren yazımlar yüzünden seenInstances'tan düşüp ikinci kez mantıksal kayıt olmaz
+                // (AC-S6-7.3). get() üyeliği değiştirmez; yazım başarısız olursa önbellekler içerik olarak aynı kalır.
+                val instanceSeen = seenInstances.get(key) != null
                 val prevCopyElapsed = seenCopies.get(copyKey)
                 if (prevCopyElapsed != null && (elapsedNow - prevCopyElapsed) in 0 until rssiSampleIntervalMs) {
                     return@withLock ScanFrameResult.SuppressedDuplicate(key)
@@ -103,9 +108,6 @@ class ScanPacketProcessor(
                     observedAtMs = wallNow,
                 )
 
-                // Bastırılan kopya seenInstances'a erişmez; örneğin LRU sırası yalnızca yazılan yakalamalarda (sınıf başına
-                // en çok 30 sn'de bir) tazelenir. Varsayılan kapasiteyle (1 024 örnek) pratikte fark yaratmaz.
-                val instanceSeen = seenInstances.get(key) != null
                 seenInstances.put(key, elapsedNow)
                 seenCopies.put(copyKey, elapsedNow)
 

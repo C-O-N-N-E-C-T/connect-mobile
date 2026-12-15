@@ -422,6 +422,24 @@ class ScanPacketProcessorTest {
         assertEquals(1_026, r.repo.captures.size)
     }
 
+    /**
+     * AC-S6-7.3 (PR incelemesi): bastırılan kopya örneğin LRU sırasını da tazeler. Kapasite 2: A yazılır, B yazılır,
+     * A'nın kopyası bastırılır (A tazelenir), C yazılır (B atılır). 30 sn sonra A'nın kopyası ikinci mantıksal kayıt
+     * değil RSSI_SAMPLE olmalı.
+     */
+    @Test fun suppressedCopyKeepsInstanceRecentInLru() = runTest {
+        val r = Rig(lruCapacity = 2)
+        val a = copy(hop = 0, sessionId = 0x3000_0001L, seqNum = 1)
+        assertTrue(r.at(0, a) is ScanFrameResult.AcceptedFirstSight)
+        assertTrue(r.at(1_000, copy(hop = 0, sessionId = 0x3000_0002L, seqNum = 1)) is ScanFrameResult.AcceptedFirstSight)
+        assertTrue(r.at(2_000, a) is ScanFrameResult.SuppressedDuplicate)
+        assertTrue(r.at(3_000, copy(hop = 0, sessionId = 0x3000_0003L, seqNum = 1)) is ScanFrameResult.AcceptedFirstSight)
+
+        val again = r.at(31_000, a)
+        assertTrue("sonuç: $again", again is ScanFrameResult.AcceptedRssiSample)
+        assertEquals(3, r.sink.capturedEvents.count { it != CaptureEventKind.RSSI_SAMPLE })
+    }
+
     /** DB yazımı başarısızsa iki önbellek de güncellenmez: aynı doğrudan kopya hemen yeniden denenebilir. */
     @Test fun failedWriteLeavesBothCachesUntouched() = runTest {
         val r = Rig()
