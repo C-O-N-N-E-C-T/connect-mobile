@@ -58,3 +58,50 @@ internal fun DecodeResult.rejectReasonOrNull(): RejectReason? = (this as? Decode
 
 /** Ayrıştırıcı sonucundaki red nedeni (null = Ok). */
 internal fun RelayParseResult.rejectReasonOrNull(): RejectReason? = (this as? RelayParseResult.Rejected)?.reason
+
+// --- OSP-101 (S6-2): sanal zaman, sabit rastgelelik ve öğe kurucu ---
+
+/** Elle ilerletilen saat; `() -> Long` olarak da verilebilir. Gerçek saat gibi geri gitmez. */
+internal class ManualClock(startMs: Long = 0L) : () -> Long {
+    var nowMs: Long = startMs
+        private set
+
+    override fun invoke(): Long = nowMs
+
+    fun advanceTo(targetMs: Long) {
+        require(targetMs >= nowMs) { "Saat geri alınamaz: $nowMs -> $targetMs" }
+        nowMs = targetMs
+    }
+}
+
+/**
+ * Verilen değerleri sırayla döner; bitince sonuncuyu yineler (FixedRandom(100) = hep 100). İstenen aralığın
+ * dışındaki değer testin kendi hatasıdır, sessizce kırpılmaz. [draws] kaç değer çekildiğini sayar.
+ */
+internal class FixedRandom(private vararg val values: Long) : kotlin.random.Random() {
+    init {
+        require(values.isNotEmpty()) { "En az bir değer gerekli" }
+    }
+
+    var draws: Int = 0
+        private set
+
+    override fun nextLong(from: Long, until: Long): Long {
+        val value = values[minOf(draws, values.lastIndex)]
+        draws++
+        check(value in from until until) { "FixedRandom değeri $value, istenen aralık [$from, $until) dışında" }
+        return value
+    }
+
+    override fun nextBits(bitCount: Int): Int = error("FixedRandom yalnızca nextLong(from, until) destekler")
+}
+
+/** Zamanlayıcı testleri için öğe; içerik önemsizdir, gerekirse [data] ile verilir. */
+internal fun relayItem(
+    sessionId: Long = 1L,
+    seq: Int = 0,
+    segIdx: Int = 0,
+    ttl: Int = 4,
+    hop: Int = 1,
+    data: ByteArray = ByteArray(20),
+) = RelayItem(RelayKey(sessionId, seq, segIdx), ttl, hop, data)
