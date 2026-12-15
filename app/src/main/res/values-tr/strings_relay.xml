@@ -5,4 +5,41 @@
     <string name="relay_notification_title">SOS sinyalleri aktarılıyor</string>
     <string name="relay_notification_text">Telefonunuz yakındaki SOS sinyallerini iletiyor. Yönetmek için dokunun.</string>
     <string name="relay_notification_suspended">Aktarım duraklatıldı: %1$s</string>
+
+    <!-- OSP-104 (S6-5): onay ve durum ekranı. Metinler Jira OSP-104 madde 8'den (K12, karar 0007), doğru Türkçe karakterlerle. -->
+    <string name="relay_title">Aktarıcı modu</string>
+    <string name="relay_intro">Açmadan önce lütfen aktarıcı modunun ne anlama geldiğini okuyun.</string>
+    <string name="relay_risk_unencrypted">Aktarıcı modu, telefonunuzun yakındaki kişilerin SOS sinyallerini iletmesini sağlar; böylece sinyaller doğrudan menzil dışındaki kurtarıcılara ulaşabilir. SOS sinyalleri Bluetooth üzerinden şifrelenmeden iletilir. Telefonunuz bunları değiştirmeden aktarır; içindeki sağlık bilgilerini okumaz ve saklamaz.</string>
+    <string name="relay_risk_public">Yakındaki Bluetooth tarayıcısı olan herkes, telefonunuzun aktardığı sinyalleri alabilir.</string>
+    <string name="relay_risk_battery">Aktarım pil tüketir. Yalnızca pil %%%1$d veya üzerindeyken başlar, %%%2$d\'in altında kendiliğinden durur.</string>
+    <string name="relay_risk_no_guarantee">Aktarım yardımcı olur ancak sinyalin bir kurtarıcıya ulaşacağını garanti etmez.</string>
+    <string name="relay_risk_own_sos">Kendi SOS\'unuzu başlatırsanız aktarım duraklar; önce sizin sinyaliniz gönderilir.</string>
+    <string name="relay_consent_checkbox">Anladım, SOS sinyallerini aktarmayı kabul ediyorum</string>
+    <string name="relay_consent_accept">Kabul et ve devam et</string>
+    <string name="relay_switch">SOS sinyallerini aktar</string>
+    <string name="relay_status_off">Kapalı</string>
+    <string name="relay_status_starting">Başlatılıyor…</string>
+    <string name="relay_status_active">Aktarılıyor – %1$d sinyal iletildi</string>
+    <string name="relay_status_battery_low">Duraklatıldı: pil %%%1$d (%%%2$d\'de devam eder)</string>
+    <string name="relay_status_battery_unknown">Duraklatıldı: pil seviyesi okunamıyor</string>
+    <string name="relay_status_bt_off">Duraklatıldı: Bluetooth kapalı</string>
+    <string name="relay_status_permission">Duraklatıldı: Bluetooth izni gerekli</string>
+    <string name="relay_status_notification_permission">Duraklatıldı: bildirim izni gerekli</string>
+    <string name="relay_status_own_sos">SOS\'unuz sürerken duraklatıldı</string>
+    <string name="relay_status_error">Duraklatıldı: Bluetooth hatası. Aktarımı kapatıp açmayı deneyin.</string>
+    <string name="relay_entry_battery">Aktarıcı modunu açmak için pili en az %%%1$d\'ye şarj edin (şu an %%%2$d).</string>
+    <string name="relay_grant_permission">İzin ver</string>
+    <string name="relay_open_settings">Ayarları aç</string>
+    <string name="relay_withdraw">Onayı geri çek</string>
+    <string name="relay_withdraw_dialog_title">Onay geri çekilsin mi?</string>
+    <string name="relay_withdraw_dialog_text">Aktarım hemen durur. Daha önce aktarılmış sinyaller geri alınamaz.</string>
+    <string name="relay_view_disclosure">Aktarıcı modu ne demek</string>
+    <string name="relay_save_error">Seçiminiz kaydedilemedi. Tekrar deneyin.</string>
+    <string name="relay_home_tile">Aktarıcı modu</string>
+    <string name="relay_home_tile_desc">Başkalarının SOS\'unun kurtarıcılara ulaşmasına yardım et</string>
+    <!-- Ekran için gereken, Jira listesinde olmayan küçük düğme metinleri. -->
+    <string name="relay_close">Kapat</string>
+    <string name="relay_cancel">Vazgeç</string>
+    <string name="relay_status_title">Durum</string>
+    <string name="relay_status_battery">Pil: %%%1$d</string>
 </resources>

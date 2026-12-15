@@ -5,4 +5,41 @@
     <string name="relay_notification_title">Relaying SOS signals</string>
     <string name="relay_notification_text">Your phone forwards nearby SOS signals. Tap to manage.</string>
     <string name="relay_notification_suspended">Relay paused: %1$s</string>
+
+    <!-- OSP-104 (S6-5): onay ve durum ekranı. Metinler Jira OSP-104 madde 8'den (K12, karar 0007). -->
+    <string name="relay_title">Relay mode</string>
+    <string name="relay_intro">Before you turn it on, please read what relay mode means.</string>
+    <string name="relay_risk_unencrypted">Relay mode lets your phone pass on SOS signals from people nearby so they can reach rescuers who are out of direct range. SOS signals travel unencrypted over Bluetooth. Your phone forwards them unchanged and does not read or store the medical details inside them.</string>
+    <string name="relay_risk_public">Anyone nearby with a Bluetooth scanner can receive the signals your phone forwards.</string>
+    <string name="relay_risk_battery">Relaying uses battery. It starts only at %1$d%% or more and stops automatically below %2$d%%.</string>
+    <string name="relay_risk_no_guarantee">Relaying helps but does not guarantee that a signal reaches a rescuer.</string>
+    <string name="relay_risk_own_sos">If you start your own SOS, relaying pauses so your signal goes out first.</string>
+    <string name="relay_consent_checkbox">I understand and agree to relay SOS signals</string>
+    <string name="relay_consent_accept">Agree and continue</string>
+    <string name="relay_switch">Relay SOS signals</string>
+    <string name="relay_status_off">Off</string>
+    <string name="relay_status_starting">Starting…</string>
+    <string name="relay_status_active">Relaying – signals forwarded: %1$d</string>
+    <string name="relay_status_battery_low">Paused: battery %1$d%% (resumes at %2$d%%)</string>
+    <string name="relay_status_battery_unknown">Paused: battery level unavailable</string>
+    <string name="relay_status_bt_off">Paused: Bluetooth is off</string>
+    <string name="relay_status_permission">Paused: Bluetooth permission needed</string>
+    <string name="relay_status_notification_permission">Paused: notification permission needed</string>
+    <string name="relay_status_own_sos">Paused during your SOS</string>
+    <string name="relay_status_error">Paused: Bluetooth error. Try turning relay off and on.</string>
+    <string name="relay_entry_battery">Charge to at least %1$d%% to turn on relay mode (now %2$d%%).</string>
+    <string name="relay_grant_permission">Grant permission</string>
+    <string name="relay_open_settings">Open settings</string>
+    <string name="relay_withdraw">Withdraw consent</string>
+    <string name="relay_withdraw_dialog_title">Withdraw consent?</string>
+    <string name="relay_withdraw_dialog_text">Relaying stops now. Signals already forwarded cannot be recalled.</string>
+    <string name="relay_view_disclosure">What relay mode means</string>
+    <string name="relay_save_error">Could not save your choice. Try again.</string>
+    <string name="relay_home_tile">Relay mode</string>
+    <string name="relay_home_tile_desc">Help others\' SOS reach rescuers</string>
+    <!-- Ekran için gereken, Jira listesinde olmayan küçük düğme metinleri. -->
+    <string name="relay_close">Close</string>
+    <string name="relay_cancel">Cancel</string>
+    <string name="relay_status_title">Status</string>
+    <string name="relay_status_battery">Battery: %1$d%%</string>
 </resources>

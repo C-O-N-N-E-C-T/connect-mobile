@@ -27,6 +27,7 @@ import com.connect.mobile.sos.TriggerSource
 import com.connect.mobile.ui.readiness.ReadinessViewModel
 import com.connect.mobile.ui.sos.SosViewModel
 import com.connect.mobile.ui.victim.profile.PROFILE_PAGER_TAG
+import com.connect.mobile.ui.victim.relay.RelayRig
 import com.connect.mobile.victim.profile.VictimProfile
 import com.connect.mobile.victim.profile.VictimProfileStore
 import com.connect.mobile.victim.profile.VictimProfileViewModel
@@ -86,6 +87,9 @@ class VictimRouteTest {
 
     @After fun tearDown() = scope.cancel()
 
+    /** OSP-104: aktarıcı penceresi sahte denetleyici ve bellek içi depoyla (diske dokunmaz). */
+    private val relay by lazy { RelayRig() }
+
     /** Profil deposu bellek içi; ekran testi diske dokunmaz. */
     private val profileStore = object : VictimProfileStore {
         override suspend fun read(): VictimProfile? = null
@@ -103,6 +107,7 @@ class VictimRouteTest {
                 sosViewModel = sosViewModel,
                 readinessViewModel = readinessViewModel,
                 profileViewModel = profileViewModel,
+                relayViewModel = relay.viewModel,
                 onChangeMode = {},
             )
         }
@@ -148,6 +153,7 @@ class VictimRouteTest {
                 sosViewModel = sosViewModel,
                 readinessViewModel = readinessViewModel,
                 profileViewModel = profileViewModel,
+                relayViewModel = relay.viewModel,
                 onChangeMode = {},
             )
         }
@@ -182,6 +188,7 @@ class VictimRouteTest {
                 sosViewModel = sosViewModel,
                 readinessViewModel = readinessViewModel,
                 profileViewModel = profileViewModel,
+                relayViewModel = relay.viewModel,
                 onChangeMode = {},
             )
         }
@@ -214,5 +221,70 @@ class VictimRouteTest {
         composeTestRule.onNodeWithText(text(R.string.sos_active_title)).assertIsDisplayed()
         composeTestRule.onNodeWithText(text(R.string.readiness_intro)).assertDoesNotExist()
         composeTestRule.onNodeWithText(text(R.string.readiness_open_checklist)).assertDoesNotExist()
+    }
+
+    /** VictimRoute'u Off durumunda kurar (aktarıcı testleri). */
+    private fun setRoute() {
+        val sosViewModel = SosViewModel(controller = controller, monotonicClock = clock, wallClock = System::currentTimeMillis)
+        val readinessViewModel = ReadinessViewModel(probe = probe, sosController = controller)
+        val profileViewModel = VictimProfileViewModel(store = profileStore, sos = controller)
+        composeTestRule.setContent {
+            VictimRoute(
+                sosViewModel = sosViewModel,
+                readinessViewModel = readinessViewModel,
+                profileViewModel = profileViewModel,
+                relayViewModel = relay.viewModel,
+                onChangeMode = {},
+            )
+        }
+        composeTestRule.waitForIdle()
+    }
+
+    /** T-5.14 (AC-S6-5.8, K4): aktarıcı kutusu Off ve Standby'de var. */
+    @Test fun relayTileIsShownInOffAndStandby() {
+        setRoute()
+        composeTestRule.onNodeWithText(text(R.string.relay_home_tile)).performScrollTo().assertIsDisplayed()
+
+        composeTestRule.runOnIdle { controller.send(SosEvent.StartStandby) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.relay_home_tile)).performScrollTo().assertIsDisplayed()
+    }
+
+    /** T-5.14 (AC-S6-5.8, K4): geri sayımda ve aktif SOS'ta aktarıcı kutusu yok. */
+    @Test fun relayTileIsHiddenInCountdownAndActiveSos() {
+        setRoute()
+        composeTestRule.runOnIdle {
+            controller.forceState(SosState.Countdown(TriggerSource.SHAKE, SystemClock.elapsedRealtime() + 45_000L))
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.sos_prompt_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.relay_home_tile)).assertDoesNotExist()
+
+        composeTestRule.runOnIdle { controller.send(SosEvent.NeedHelp) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.sos_active_title)).assertIsDisplayed()
+        composeTestRule.onNodeWithText(text(R.string.relay_home_tile)).assertDoesNotExist()
+    }
+
+    /** T-5.14 (AC-S6-5.8, K4): aktarıcı penceresi açıkken geri sayım başlarsa pencere kapanır. */
+    @Test fun countdownClosesAnOpenRelaySheet() {
+        setRoute()
+        composeTestRule.onNodeWithText(text(R.string.relay_home_tile)).performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        // Onay sayfasının giriş metni pencereye özgü (başlık, kutunun etiketiyle aynı).
+        composeTestRule.onNodeWithText(text(R.string.relay_intro)).assertExists()
+
+        composeTestRule.runOnIdle {
+            controller.forceState(SosState.Countdown(TriggerSource.SHAKE, SystemClock.elapsedRealtime() + 45_000L))
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.relay_intro)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(text(R.string.sos_prompt_title)).assertIsDisplayed()
+
+        // "İyiyim" ile ana ekrana dönülür; pencere kendiliğinden yeniden açılmaz.
+        composeTestRule.onNodeWithText(text(R.string.sos_prompt_im_ok)).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(text(R.string.relay_intro)).assertDoesNotExist()
+        composeTestRule.onNodeWithText(text(R.string.relay_home_tile)).assertExists()
     }
 }

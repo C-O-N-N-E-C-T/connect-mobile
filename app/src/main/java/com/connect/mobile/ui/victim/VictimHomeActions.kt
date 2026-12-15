@@ -32,38 +32,51 @@ import com.connect.mobile.R
 import com.connect.mobile.ui.theme.ConnectPalette
 
 /**
- * Afetzede ana ekranının ikincil eylemleri: hazırlık listesi ve profil. İki sütunlu, simgeli kutular.
- * Birincil eylem (Nöbeti başlat) bunun üstündedir; burada yalnızca yardımcı işlemler bulunur.
+ * Afetzede ana ekranının ikincil eylemleri: hazırlık listesi ve profil (iki sütun), altında tam genişlikte
+ * aktarıcı modu (OSP-104). Birincil eylem (Nöbeti başlat) bunun üstündedir; burada yalnızca yardımcı
+ * işlemler bulunur. Bu bileşen yalnızca SOS Off / Standby iken çizilir (VictimSosRoute), dolayısıyla
+ * aktarıcı kutusu geri sayım ve aktif SOS'ta görünmez (K4, AC-S6-5.8).
  */
 @Composable
 fun VictimHomeActions(
     onChecklist: () -> Unit,
     onProfile: () -> Unit,
+    onRelay: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            HomeActionTile(
+                label = stringResource(R.string.readiness_open_checklist),
+                icon = painterResource(R.drawable.ic_checklist),
+                onClick = onChecklist,
+                modifier = Modifier.weight(1f),
+            )
+            HomeActionTile(
+                label = stringResource(R.string.profile_open),
+                icon = painterResource(R.drawable.ic_profile_person),
+                onClick = onProfile,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        // Üçüncü kutu tam genişlikte: üç dar sütunda Türkçe etiketler ve büyük yazı kırılırdı.
         HomeActionTile(
-            label = stringResource(R.string.readiness_open_checklist),
-            icon = painterResource(R.drawable.ic_checklist),
-            onClick = onChecklist,
-            modifier = Modifier.weight(1f),
-        )
-        HomeActionTile(
-            label = stringResource(R.string.profile_open),
-            icon = painterResource(R.drawable.ic_profile_person),
-            onClick = onProfile,
-            modifier = Modifier.weight(1f),
+            label = stringResource(R.string.relay_home_tile),
+            description = stringResource(R.string.relay_home_tile_desc),
+            icon = painterResource(R.drawable.ic_relay),
+            onClick = onRelay,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
 
 /**
  * Kompakt eylem kutusu: lacivert daire içinde beyaz simge (VictimRoleHeader ile aynı dil) ve altında
- * 16sp SemiBold etiket. Dokunma alanı 96dp yüksekliktedir (48dp kuralının üstünde). Kutu tek bir
- * düğme olarak okunur; simge ayrıca okunmaz.
+ * 16sp SemiBold etiket, varsa kısa açıklama. Dokunma alanı 96dp yüksekliktedir (48dp kuralının üstünde).
+ * Kutu tek bir düğme olarak okunur; simge ayrıca okunmaz.
  */
 @Composable
 private fun HomeActionTile(
@@ -71,6 +84,7 @@ private fun HomeActionTile(
     icon: Painter,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    description: String? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     Column(
@@ -105,5 +119,13 @@ private fun HomeActionTile(
             color = ConnectPalette.Primary,
             textAlign = TextAlign.Center,
         )
+        if (description != null) {
+            Text(
+                text = description,
+                fontSize = 14.sp,
+                color = ConnectPalette.TextMuted,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
