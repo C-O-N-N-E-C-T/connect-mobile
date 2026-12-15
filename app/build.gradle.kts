@@ -145,5 +145,7 @@ dependencies {
     // ui-test-manifest, test Activity'sini debug manifestine ekler; release'e girmez.
     debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.test.runner)
+    // OSP-106 (T-7.7): Room MigrationTestHelper (ConnectDatabaseMigrationTest).
+    androidTestImplementation(libs.androidx.room.testing)
     // OSP-85: SQLCipher artık `implementation`; androidTest onu oradan alır, ayrıca eklenmez.
 }

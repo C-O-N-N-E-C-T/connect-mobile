@@ -87,6 +87,7 @@ fun DiscoveredVictimEntity.toDomain(): DiscoveredVictim = DiscoveredVictim(
     lastRssi = lastRssi,
     lastHopCount = lastHopCount,
     syncStatus = syncStatus,
+    lastDirectSeenAtMs = lastDirectSeenAt,
 )
 
 fun FieldNoteEntity.toDomain(): FieldNote = FieldNote(

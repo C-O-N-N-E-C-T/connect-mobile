@@ -19,6 +19,7 @@ class VictimListRulesTest {
         firstSeq: Long = 1_000_000L,
         sosMin: Int = 0,
         hop: Int = 0,
+        lastDirect: Long? = null,
     ) = DiscoveredVictim(
         sessionId = id,
         lastSeqNum = 0,
@@ -34,6 +35,7 @@ class VictimListRulesTest {
         lastRssi = -60,
         lastHopCount = hop,
         syncStatus = SyncStatus.PENDING,
+        lastDirectSeenAtMs = lastDirect,
     )
 
     @Test fun sortsByLastSeenDescendingOnly() {
@@ -68,9 +70,24 @@ class VictimListRulesTest {
         assertTrue(VictimListRules.isSignalLost(v, nowMs = VictimListRules.SIGNAL_LOST_MS))
     }
 
+    /**
+     * OSP-93 testi, OSP-106 (K11) imzasıyla güncellendi: durum artık [nowMs] ve son doğrudan kopya zamanına da bakar.
+     * Doğrudan kopya hiç kaydedilmediyse eski kural aynen geçerli: hop 0 doğrudan, hop > 0 aktarılmış.
+     */
     @Test fun hopZeroIsDirectAndPositiveIsRelayed() {
-        assertFalse(VictimListRules.isRelayed(victim(1, hop = 0)))
-        assertTrue(VictimListRules.isRelayed(victim(1, hop = 2)))
+        assertFalse(VictimListRules.isRelayed(victim(1, hop = 0), nowMs = 1_000_000L))
+        assertTrue(VictimListRules.isRelayed(victim(1, hop = 2), nowMs = 1_000_000L))
+    }
+
+    /** T-7.10 (AC-S6-7.2, K11): tazelik sınırı 60 000 ms dahil; null ve hop 2 → aktarılmış; hop 0 her zaman doğrudan. */
+    @Test fun t7_10_directFreshnessBoundary() {
+        val now = 10_000_000L
+        assertTrue(VictimListRules.isDirect(victim(1, hop = 2, lastDirect = now - 60_000L), now))
+        assertFalse(VictimListRules.isDirect(victim(1, hop = 2, lastDirect = now - 60_001L), now))
+        assertFalse(VictimListRules.isDirect(victim(1, hop = 2, lastDirect = null), now))
+        assertTrue(VictimListRules.isDirect(victim(1, hop = 0, lastDirect = null), now))
+        assertEquals(60_000L, VictimListRules.DIRECT_FRESHNESS_MS)
+        assertTrue(VictimListRules.isRelayed(victim(1, hop = 2, lastDirect = now - 60_001L), now))
     }
 
     @Test fun shortSessionIdIsAnonymousSixHexDigits() {

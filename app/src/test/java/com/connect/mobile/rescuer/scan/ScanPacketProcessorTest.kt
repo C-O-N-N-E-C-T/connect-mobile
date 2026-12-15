@@ -13,10 +13,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import kotlin.random.Random
 
 /**
  * OSP-89: [ScanPacketProcessor] ile 13 red kuralı, 18-bayt ham yük kaydı, sınırlı LRU
@@ -33,6 +36,7 @@ class ScanPacketProcessorTest {
         )
 
         val captures = mutableListOf<CaptureCall>()
+        val hops: List<Int> get() = captures.map { it.packet.hopCount }
         var failNextWrite: Boolean = false
 
         override suspend fun recordCapture(
@@ -58,6 +62,7 @@ class ScanPacketProcessorTest {
     private class RecordingLogSink : ObservationLogSink {
         val capturedEvents = mutableListOf<CaptureEventKind>()
         val capturedRssis = mutableListOf<Int>()
+        val capturedHops = mutableListOf<Int>()
         val rejectedReasons = mutableListOf<RejectReason>()
         var throwOnLog: Boolean = false
 
@@ -74,6 +79,7 @@ class ScanPacketProcessorTest {
             if (throwOnLog) throw IllegalStateException("disk full")
             capturedEvents += eventKind
             capturedRssis += rssi
+            capturedHops += hopCount
         }
 
         override fun recordRejected(
@@ -290,5 +296,142 @@ class ScanPacketProcessorTest {
 
         assertEquals(listOf(-127, 126, -127), repo.captures.map { it.rssi })
         assertEquals(listOf(-127, 126, -127), sink.capturedRssis)
+    }
+
+    // --- OSP-106 (S6-7): doğrudan / aktarılmış kopya sınıfları ---
+
+    /** Sanal saatli işlemci; [elapsed] testin kendisi ilerletir. */
+    private class Rig(lruCapacity: Int = 1_024) {
+        val repo = FakeVictimRepository()
+        val sink = RecordingLogSink()
+        var elapsed = 0L
+        val processor = ScanPacketProcessor(
+            repository = repo,
+            logSink = sink,
+            wallClockMs = { 1_700_000_000_000L + elapsed },
+            elapsedClockMs = { elapsed },
+            lruCapacity = lruCapacity,
+        )
+
+        suspend fun at(t: Long, packet: SosPacket): ScanFrameResult {
+            elapsed = t
+            return processor.process(SosProtocol.COMPANY_ID, SosCodec.encodeManufacturerData(packet), -60)
+        }
+    }
+
+    private fun copy(hop: Int, sessionId: Long = 0x10203040L, seqNum: Int = 7) =
+        validPacket(sessionId = sessionId, seqNum = seqNum, hopCount = hop)
+
+    /** T-7.1 (AC-S6-7.1): aktarılmış kopyadan (hop 2) 1 sn sonra gelen doğrudan kopya kabul edilir, RSSI_SAMPLE. */
+    @Test fun t7_1_directAfterRelayedIsAcceptedAsRssiSample() = runTest {
+        val r = Rig()
+        assertTrue(r.at(0, copy(hop = 2)) is ScanFrameResult.AcceptedFirstSight)
+        val result = r.at(1_000, copy(hop = 0))
+        assertTrue("sonuç: $result", result is ScanFrameResult.AcceptedRssiSample)
+        assertEquals(listOf(2, 0), r.repo.hops)
+        assertEquals(listOf(CaptureEventKind.FIRST_RECEPTION, CaptureEventKind.RSSI_SAMPLE), r.sink.capturedEvents)
+        // S6: CSV'ye giden satır RSSI_SAMPLE ve hop_count = 0.
+        assertEquals(listOf(2, 0), r.sink.capturedHops)
+    }
+
+    /** T-7.2 (AC-S6-7.1): doğrudan sınıfın 30 sn'si kendi ilk kabulünden sayılır; sınır tam 30 000 ms. */
+    @Test fun t7_2_directClassHasItsOwn30sWindow() = runTest {
+        val r = Rig()
+        r.at(0, copy(hop = 2))
+        r.at(1_000, copy(hop = 0))
+        assertTrue(r.at(2_000, copy(hop = 0)) is ScanFrameResult.SuppressedDuplicate)
+        assertTrue(r.at(30_999, copy(hop = 0)) is ScanFrameResult.SuppressedDuplicate)
+        assertTrue(r.at(31_000, copy(hop = 0)) is ScanFrameResult.AcceptedRssiSample)
+        assertEquals(listOf(2, 0, 0), r.repo.hops)
+        assertEquals(CaptureEventKind.RSSI_SAMPLE, r.sink.capturedEvents.last())
+    }
+
+    /** T-7.3 (AC-S6-7.2, AC-S6-7.3): doğrudan t=0, hop 1 t=10, hop 2 t=20 → 1 mantıksal kayıt, 1 örnek, 1 bastırma. */
+    @Test fun t7_3_hop1AndHop2ShareTheRelayedClass() = runTest {
+        val r = Rig()
+        assertTrue(r.at(0, copy(hop = 0)) is ScanFrameResult.AcceptedFirstSight)
+        assertTrue(r.at(10, copy(hop = 1)) is ScanFrameResult.AcceptedRssiSample)
+        assertTrue(r.at(20, copy(hop = 2)) is ScanFrameResult.SuppressedDuplicate)
+        assertEquals(listOf(CaptureEventKind.FIRST_RECEPTION, CaptureEventKind.RSSI_SAMPLE), r.sink.capturedEvents)
+        assertEquals(1, r.sink.capturedEvents.count { it != CaptureEventKind.RSSI_SAMPLE })
+    }
+
+    /**
+     * T-7.4 (AC-S6-7.3, AC-09, özellik testi): tohum 5; 20 örnek, örnek başına 1–50 kopya, hop 0–5, 5 dk içinde
+     * karışık sıra. Her örnek için tam bir mantıksal kayıt; recordCapture çağrıları başvuru modeliyle birebir:
+     * bir kopya ancak aynı sınıftaki son KABUL edilen kopyadan en az 30 sn sonra gelirse yazılır (sınıf başına
+     * 30 sn'de en çok bir yazma, yani örnek başına 30 sn'de en çok iki).
+     */
+    @Test fun t7_4_propertyOneLogicalRecordPerInstance() = runTest {
+        val random = Random(5)
+        data class Copy(val t: Long, val instance: Int, val hop: Int)
+        val sessions = listOf(0x1000_0001L, 0x1000_0002L, 0x1000_0003L, 0x1000_0004L, 0x1000_0005L)
+        val instances = List(20) { i -> sessions[i % sessions.size] to (i / sessions.size) + 1 } // (oturum, seq)
+        val copies = instances.indices.flatMap { i ->
+            List(random.nextInt(1, 51)) { Copy(random.nextLong(0, 300_000), i, random.nextInt(0, 6)) }
+        }.sortedWith(compareBy({ it.t }, { it.instance }))
+
+        val r = Rig()
+        val expectedWrites = mutableMapOf<Int, Int>()
+        val lastAccepted = mutableMapOf<Pair<Int, Boolean>, Long>()
+        val logicalByInstance = mutableMapOf<Int, Int>()
+        for (c in copies) {
+            val (session, seq) = instances[c.instance]
+            val before = r.sink.capturedEvents.size
+            r.at(c.t, validPacket(sessionId = session, seqNum = seq, hopCount = c.hop))
+
+            val cls = c.instance to (c.hop == 0)
+            val prev = lastAccepted[cls]
+            if (prev == null || c.t - prev >= 30_000L) {
+                lastAccepted[cls] = c.t
+                expectedWrites.merge(c.instance, 1, Int::plus)
+            }
+            if (r.sink.capturedEvents.size > before && r.sink.capturedEvents.last() != CaptureEventKind.RSSI_SAMPLE) {
+                logicalByInstance.merge(c.instance, 1, Int::plus)
+            }
+        }
+        for (i in instances.indices) {
+            assertEquals("örnek $i mantıksal kayıt", 1, logicalByInstance[i])
+            val (session, seq) = instances[i]
+            val written = r.repo.captures.count { it.packet.sessionId == session && it.packet.seqNum == seq }
+            assertEquals("örnek $i yazma sayısı", expectedWrites[i], written)
+        }
+        assertTrue("hem doğrudan hem aktarılmış kopya denenmiş olmalı", copies.any { it.hop == 0 } && copies.any { it.hop > 0 })
+    }
+
+    /** T-7.5 (AC-S6-7.4): aktarılmış kopyalar hop sayısı farklı olsa da 30 sn içinde bastırılır (OSP-89 davranışı). */
+    @Test fun t7_5_relayedCopiesWithDifferentHopsAreSuppressed() = runTest {
+        val r = Rig()
+        r.at(0, copy(hop = 1))
+        val second = r.at(5_000, copy(hop = 2))
+        assertTrue(second is ScanFrameResult.SuppressedDuplicate)
+        assertEquals(1, r.repo.captures.size)
+    }
+
+    /**
+     * T-7.6: kapasite 1 024; 1 025 farklı örnekten sonra ilk örnek (doğrudan) yeniden → çökme yok. Mevcut davranış
+     * (OSP-89, belgelendi): atılan anahtar tanınmaz; örnek yeniden yazılır ve oturumu da atıldığı için yeniden
+     * FIRST_RECEPTION olarak loglanır. Bellek iki önbellekte de kapasiteyle sınırlıdır (BoundedLruCache).
+     */
+    @Test fun t7_6_evictedInstanceIsTreatedAsNew() = runTest {
+        val r = Rig(lruCapacity = 1_024)
+        for (i in 0 until 1_025) r.at(i.toLong(), copy(hop = 0, sessionId = 0x2000_0000L + i, seqNum = 1))
+        val again = r.at(2_000, copy(hop = 0, sessionId = 0x2000_0000L, seqNum = 1))
+        assertTrue("sonuç: $again", again is ScanFrameResult.AcceptedFirstSight)
+        assertEquals(CaptureEventKind.FIRST_RECEPTION, (again as ScanFrameResult.AcceptedFirstSight).eventKind)
+        assertEquals(1_026, r.repo.captures.size)
+    }
+
+    /** DB yazımı başarısızsa iki önbellek de güncellenmez: aynı doğrudan kopya hemen yeniden denenebilir. */
+    @Test fun failedWriteLeavesBothCachesUntouched() = runTest {
+        val r = Rig()
+        r.at(0, copy(hop = 2))
+        r.repo.failNextWrite = true
+        val failed = runCatching { r.at(1_000, copy(hop = 0)) }
+        assertTrue(failed.isFailure)
+        val retry = r.at(1_001, copy(hop = 0))
+        assertTrue("sonuç: $retry", retry is ScanFrameResult.AcceptedRssiSample)
+        assertNotNull(r.repo.captures.lastOrNull { it.packet.hopCount == 0 })
+        assertFalse(r.sink.capturedEvents.drop(1).any { it != CaptureEventKind.RSSI_SAMPLE })
     }
 }

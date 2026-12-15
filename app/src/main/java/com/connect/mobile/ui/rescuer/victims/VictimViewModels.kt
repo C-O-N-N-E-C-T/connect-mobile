@@ -24,8 +24,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Canlı süre ve sinyal kaybı bu aralıkla yenilenir (dakika çözünürlüğü yeterli). */
-private const val TICK_MS = 30_000L
+/**
+ * Canlı süre, sinyal kaybı ve doğrudan/aktarılmış durumu bu aralıkla yenilenir. OSP-106 (K11): 15 sn; doğrudan
+ * kopyalar kesildikten sonra "Aktarılmış"a geçiş 60–75 sn içinde görünür (tazelik 60 sn + en çok bir tik).
+ */
+internal const val TICK_MS = 15_000L
 
 /** Ekrandaki bir afetzede kartı. Tüm türetilmiş değerler (canlı süre, rozet) burada hesaplanır. */
 data class VictimCardUi(
@@ -36,6 +39,8 @@ data class VictimCardUi(
     val lastSeenAtMs: Long,
     val liveDurationMin: Long,
     val relayed: Boolean,
+    /** Son yakalamanın hop sayısı; detayda "Aktarıldı – N atlama" için (yalnızca [relayed] iken gösterilir). */
+    val hopCount: Int,
     val signalLost: Boolean,
     val activity: ActivityState,
 )
@@ -76,7 +81,8 @@ private fun DiscoveredVictim.toCard(nowMs: Long) = VictimCardUi(
     batteryPct = batteryPct,
     lastSeenAtMs = lastSeenAtMs,
     liveDurationMin = VictimListRules.liveSosDurationMin(this, nowMs),
-    relayed = VictimListRules.isRelayed(this),
+    relayed = VictimListRules.isRelayed(this, nowMs),
+    hopCount = lastHopCount,
     signalLost = VictimListRules.isSignalLost(this, nowMs),
     activity = activityState,
 )

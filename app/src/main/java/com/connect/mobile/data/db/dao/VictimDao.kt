@@ -137,6 +137,21 @@ abstract class VictimDao {
         updatedAt: Long,
     )
 
+    /**
+     * OSP-106 (S6-7, K11): doğrudan (hop 0) kopyanın görülme anını kaydeder. Yalnızca ileri gider: kayıtlı
+     * değerden eski ya da ona eşit bir an hiçbir şeyi değiştirmez (gecikmeli işlenen eski yakalama tazeliği
+     * geri almasın). Seq koşulu yoktur: eski seq'in doğrudan kopyası da afetzedenin yakında olduğunu gösterir.
+     * [upsertBySequence]'den SONRA aynı transaction içinde çağrılır (satır o anda vardır).
+     */
+    @Query(
+        """
+        UPDATE discovered_victims
+        SET last_direct_seen_at = :observedAt
+        WHERE session_id = :sessionId AND (last_direct_seen_at IS NULL OR last_direct_seen_at < :observedAt)
+        """,
+    )
+    abstract suspend fun touchDirectSeen(sessionId: Long, observedAt: Long)
+
     @Insert
     abstract suspend fun insertObservation(observation: VictimObservationEntity): Long
 

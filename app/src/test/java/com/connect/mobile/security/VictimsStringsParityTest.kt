@@ -57,4 +57,17 @@ class VictimsStringsParityTest {
         val offenders = (en.entries + tr.entries).filter { deathWording.containsMatchIn(it.value) }.map { it.key }
         assertTrue("ölümü ima eden metinler: $offenders", offenders.isEmpty())
     }
+
+    /** OSP-106 (S6-7, AC-S6-7.6): "Aktarıldı – N atlama" çoğulu iki dilde de var, "other" dahil ve sayıyı kullanır. */
+    @Test fun relayedHopsPluralExistsInBothLanguages() {
+        val plural = Regex("""<plurals\s+name="victims_relayed_hops"\s*>(.*?)</plurals>""", RegexOption.DOT_MATCHES_ALL)
+        val item = Regex("""<item\s+quantity="([a-z]+)"\s*>(.*?)</item>""")
+        for (dir in listOf("values", "values-tr")) {
+            val body = plural.find(File("src/main/res/$dir/strings_victims.xml").readText())?.groupValues?.get(1)
+            assertTrue("$dir: victims_relayed_hops yok", body != null)
+            val items = item.findAll(body!!).associate { it.groupValues[1] to it.groupValues[2] }
+            assertTrue("$dir: other yok", "other" in items)
+            assertTrue("$dir: her öğe %d içermeli: $items", items.values.all { "%d" in it })
+        }
+    }
 }

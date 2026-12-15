@@ -14,15 +14,16 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 /**
  * OSP-85 (E8): SQLCipher ile şifrelenmiş yerel veritabanı.
  *
- * exportSchema = true: şema JSON'u app/schemas/ altına yazılır ve repoya girer; ileride sürüm artarken
- * migration yazmak ve test etmek için eski şemaya ihtiyaç var. Migration yok (sürüm 1).
+ * exportSchema = true: şema JSON'u app/schemas/ altına yazılır ve repoya girer; migration yazmak ve test etmek
+ * için eski şemaya ihtiyaç var. Sürüm 2 (OSP-106: `last_direct_seen_at`); geçişler [Migrations]'ta, yıkıcı geri
+ * dönüş yok.
  *
  * Yabancı anahtar zorlaması: entity'lerde ForeignKey tanımlı olduğu için Room her bağlantı açılışında
  * `PRAGMA foreign_keys = ON` çalıştırır (cihaz testi doğrular); CASCADE silme buna dayanır.
  */
 @Database(
     entities = [DiscoveredVictimEntity::class, VictimObservationEntity::class, FieldNoteEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class ConnectDatabase : RoomDatabase() {
@@ -46,6 +47,7 @@ abstract class ConnectDatabase : RoomDatabase() {
             loadSqlCipher()
             val db = Room.databaseBuilder(context.applicationContext, ConnectDatabase::class.java, name)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
+                .addMigrations(*Migrations.ALL)
                 .build()
             try {
                 db.openHelper.writableDatabase

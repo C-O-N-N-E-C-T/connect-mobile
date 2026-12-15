@@ -10,12 +10,24 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
+ * OSP-106 (S6-7, K11): bastırma anahtarı. Aynı örneğin (oturum + seq + segment) doğrudan (hop 0) ve aktarılmış
+ * (hop ≥ 1) kopyaları iki ayrı sınıftır; hop 1 ve hop 2 kopyaları aynı sınıfı paylaşır.
+ */
+data class CopyKey(val key: ScanKey, val direct: Boolean)
+
+/**
  * OSP-89 (K1, K5, K6, FR-R-14): Kurtarıcı BLE taramasından gelen ham üretici verisini
  * doğrular, sınırlı LRU ile yinelenmeleri bastırır, aynı `seqNum` için en fazla 30 saniyede
  * bir RSSI örneği geçirir ve geçerli paketleri [VictimRepository] üzerinden şifreli DB'ye yazar.
  *
+ * OSP-106 (S6-7, AC-09, K11): iki ayrı önbellek vardır.
+ * - [seenInstances] ([ScanKey]): olay türüne karar verir. Örneğin ilk yakalaması mantıksal kayıttır
+ *   (FIRST_RECEPTION / SEQ_UPDATE / STALE_SEQ), sonraki her yakalama RSSI_SAMPLE'dır.
+ * - [seenCopies] ([CopyKey]): bastırmaya karar verir; 30 sn aralık her kopya sınıfı (doğrudan / aktarılmış) için
+ *   ayrı işler. Böylece aktarılmış kopyadan sonra gelen doğrudan kopya kaybolmaz (RSSI_SAMPLE olarak kaydedilir).
+ *
  * Saf Kotlin'dir (`android.*` import'u yoktur) ve tüm çağrılar [Mutex] ile sıralanır; DB
- * yazımı başarısız olursa LRU güncellenmez ki sonraki tarama denemesi kaybı telafi edebilsin.
+ * yazımı başarısız olursa iki önbellek de güncellenmez ki sonraki tarama denemesi kaybı telafi edebilsin.
  */
 class ScanPacketProcessor(
     private val repository: VictimRepository,
@@ -31,7 +43,14 @@ class ScanPacketProcessor(
     }
 
     private val mutex = Mutex()
-    private val seenKeys = BoundedLruCache<ScanKey, Long>(lruCapacity)
+    private val seenInstances = BoundedLruCache<ScanKey, Long>(lruCapacity)
+
+    /**
+     * Kapasite [seenInstances] ile aynıdır. Örnek başına iki sınıf olabildiği için bu önbellek önce taşar; atılan kopya
+     * yalnızca fazladan bir RSSI_SAMPLE yazdırır (örnek hâlâ bilindiği için yeni mantıksal kayıt oluşmaz, AC-09).
+     * Örnek önbellekten de atılırsa davranış OSP-89'daki gibidir: yeniden görülen örnek yeni sayılır (T-7.6).
+     */
+    private val seenCopies = BoundedLruCache<CopyKey, Long>(lruCapacity)
     private val seenSessions = BoundedLruCache<Long, Int>(lruCapacity)
 
     suspend fun process(
@@ -63,8 +82,9 @@ class ScanPacketProcessor(
             is DecodeResult.Ok -> {
                 val packet = decoded.packet
                 val key = ScanKey(packet.sessionId, packet.seqNum, packet.segIdx)
-                val prevElapsed = seenKeys.get(key)
-                if (prevElapsed != null && (elapsedNow - prevElapsed) in 0 until rssiSampleIntervalMs) {
+                val copyKey = CopyKey(key, direct = packet.hopCount == 0)
+                val prevCopyElapsed = seenCopies.get(copyKey)
+                if (prevCopyElapsed != null && (elapsedNow - prevCopyElapsed) in 0 until rssiSampleIntervalMs) {
                     return@withLock ScanFrameResult.SuppressedDuplicate(key)
                 }
 
@@ -75,7 +95,7 @@ class ScanPacketProcessor(
                 )
                 val safeRssi = normalizeRssi(rssi)
 
-                // DB yazımı başarılı olmadan LRU önbelleğini güncelleme.
+                // DB yazımı başarılı olmadan önbellekleri güncelleme.
                 repository.recordCapture(
                     packet = packet,
                     rssi = safeRssi,
@@ -83,9 +103,13 @@ class ScanPacketProcessor(
                     observedAtMs = wallNow,
                 )
 
-                seenKeys.put(key, elapsedNow)
+                // Bastırılan kopya seenInstances'a erişmez; örneğin LRU sırası yalnızca yazılan yakalamalarda (sınıf başına
+                // en çok 30 sn'de bir) tazelenir. Varsayılan kapasiteyle (1 024 örnek) pratikte fark yaratmaz.
+                val instanceSeen = seenInstances.get(key) != null
+                seenInstances.put(key, elapsedNow)
+                seenCopies.put(copyKey, elapsedNow)
 
-                val eventKind = if (prevElapsed != null) {
+                val eventKind = if (instanceSeen) {
                     CaptureEventKind.RSSI_SAMPLE
                 } else {
                     val prevMaxSeq = seenSessions.get(packet.sessionId)
@@ -122,7 +146,8 @@ class ScanPacketProcessor(
 
     suspend fun reset() {
         mutex.withLock {
-            seenKeys.clear()
+            seenInstances.clear()
+            seenCopies.clear()
             seenSessions.clear()
         }
     }

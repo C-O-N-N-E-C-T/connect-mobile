@@ -52,4 +52,10 @@
     <string name="victims_retry">Yeniden dene</string>
     <string name="victims_loading">Yükleniyor…</string>
     <string name="victims_note_save_failed">Not kaydedilemedi. Metniniz korundu; yeniden deneyin.</string>
+    <!-- OSP-106 (S6-7): detayda sinyal yolu. -->
+    <string name="victims_direct_signal">Doğrudan sinyal</string>
+    <plurals name="victims_relayed_hops">
+        <item quantity="one">Aktarıldı – %d atlama</item>
+        <item quantity="other">Aktarıldı – %d atlama</item>
+    </plurals>
 </resources>

@@ -26,6 +26,8 @@ data class DiscoveredVictim(
     val lastRssi: Int,
     val lastHopCount: Int,
     val syncStatus: SyncStatus,
+    /** OSP-106 (K11): doğrudan (hop 0) kopyanın son kaydedildiği an; hiç alınmadıysa null. */
+    val lastDirectSeenAtMs: Long? = null,
 )
 
 /** OSP-85: tek saha notu. */
