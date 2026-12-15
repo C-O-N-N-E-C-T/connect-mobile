@@ -51,37 +51,59 @@ class FakeRelayControllerTest {
         assertEquals(RelayState.Off, c.state.value)
     }
 
-    @Test fun countdownAlsoSuspendsForOwnSosAndEndingSosResumes() {
+    @Test fun countdownAlsoSuspendsForOwnSosWithLastBattery() {
         val c = FakeRelayController()
         c.send(RelayEvent.Enable)
         c.send(RelayEvent.Battery(80))
         c.send(RelayEvent.Sos(SosState.Countdown(TriggerSource.SHAKE, 45_000L)))
         assertEquals(RelayState.Suspended(SuspendReason.OWN_SOS, 80), c.state.value)
-        c.send(RelayEvent.Sos(SosState.Standby))
-        assertEquals(active, c.state.value)
     }
 
-    @Test fun batteryHysteresisResumesOnlyAtTwentyPercent() {
+    @Test fun batteryAtFifteenDoesNotSuspend() {
         val c = FakeRelayController()
         c.send(RelayEvent.Enable)
         c.send(RelayEvent.Battery(15))
         assertEquals(active, c.state.value) // %15 askı sınırının altında değil
-        c.send(RelayEvent.Battery(14))
-        c.send(RelayEvent.Battery(19))
-        assertEquals(RelayState.Suspended(SuspendReason.BATTERY_LOW, 14), c.state.value) // K5 histerezis
-        c.send(RelayEvent.Battery(20))
-        assertEquals(active, c.state.value)
     }
 
-    @Test fun bluetoothAndPermissionSuspendAndResume() {
+    /** Ticket listesine ek geçiş: izin geri alınınca askı; izin geri gelince otomatik devam YOK. */
+    @Test fun permissionsFalseSuspendsAndTrueDoesNotResume() {
         val c = FakeRelayController()
         c.send(RelayEvent.Enable)
         c.send(RelayEvent.Permissions(false))
         assertEquals(RelayState.Suspended(SuspendReason.PERMISSION_MISSING, null), c.state.value)
         c.send(RelayEvent.Permissions(true))
-        assertEquals(active, c.state.value)
+        assertEquals(RelayState.Suspended(SuspendReason.PERMISSION_MISSING, null), c.state.value)
+    }
+
+    /** Regresyon (a): kendi SOS'u bitince sahte sınıf kendiliğinden Active'e DÖNMEZ. */
+    @Test fun regression_a_endingOwnSosDoesNotAutoResume() {
+        val c = FakeRelayController()
+        c.send(RelayEvent.Enable)
+        c.send(RelayEvent.Battery(14))
+        c.send(RelayEvent.Sos(SosState.Countdown(TriggerSource.SHAKE, 45_000L)))
+        c.send(RelayEvent.Sos(SosState.Standby))
+        assertEquals(RelayState.Suspended(SuspendReason.OWN_SOS, 14), c.state.value)
+    }
+
+    /** Regresyon (b): Bluetooth geri açılınca da otomatik devam yok (pil hâlâ düşük olabilir). */
+    @Test fun regression_b_bluetoothBackOnDoesNotAutoResume() {
+        val c = FakeRelayController()
+        c.send(RelayEvent.Enable)
+        c.send(RelayEvent.Battery(14))
         c.send(RelayEvent.Bluetooth(false))
         c.send(RelayEvent.Bluetooth(true))
+        assertEquals(RelayState.Suspended(SuspendReason.BLUETOOTH_OFF, 14), c.state.value)
+    }
+
+    /** Regresyon (c): askıdayken yüksek pil askıyı kaldırmaz; çıkış yalnızca Enable ile. */
+    @Test fun regression_c_onlyEnableLeavesSuspension() {
+        val c = FakeRelayController()
+        c.send(RelayEvent.Enable)
+        c.send(RelayEvent.Battery(14))
+        c.send(RelayEvent.Battery(80))
+        assertEquals(RelayState.Suspended(SuspendReason.BATTERY_LOW, 14), c.state.value)
+        c.send(RelayEvent.Enable)
         assertEquals(active, c.state.value)
     }
 
@@ -94,13 +116,13 @@ class FakeRelayControllerTest {
         assertEquals(3, c.events.size) // olaylar yine de kaydedilir
     }
 
-    @Test fun rescuerModeTurnsRelayOff() {
+    /** Regresyon (d): ModeChanged durumu değiştirmez (K3 kuralı S6-4'te), yalnızca kaydedilir. */
+    @Test fun regression_d_modeChangeIsOnlyRecorded() {
         val c = FakeRelayController()
         c.send(RelayEvent.Enable)
-        c.send(RelayEvent.ModeChanged(AppMode.VICTIM))
-        assertEquals(active, c.state.value)
         c.send(RelayEvent.ModeChanged(AppMode.RESCUER))
-        assertEquals(RelayState.Off, c.state.value)
+        assertEquals(active, c.state.value)
+        assertEquals(listOf(RelayEvent.Enable, RelayEvent.ModeChanged(AppMode.RESCUER)), c.events)
     }
 
     @Test fun setStateOverridesWithoutRecordingAnEvent() {

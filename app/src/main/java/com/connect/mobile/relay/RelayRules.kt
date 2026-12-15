@@ -12,7 +12,9 @@ sealed interface RelayDecision {
 
 /**
  * Düşürme nedenleri; relay_log.jsonl "rx" olayındaki why alanına eşlenir (§6.4).
- * Bu story yalnızca TTL_EXHAUSTED ve HOP_LIMIT üretir; diğerleri sonraki story'ler için şimdiden tanımlıdır.
+ * Bu story yalnızca TTL_EXHAUSTED ve HOP_LIMIT üretir; RATE/STALE/QUEUE_FULL S6-2, PARSE ayrıştırıcı reddi
+ * içindir (Jira v2 S6-1 listesiyle birebir). Debug deney süzgecinin nedeni (exp_filter) bu üretim enum'unda
+ * bilerek YOK: S6-9 onu kendi debug-only kodunda ekler, release'e deney nedeni sızmaz.
  */
 enum class DropReason {
     /** TTL 0: iletme hakkı bitti. */
@@ -32,9 +34,6 @@ enum class DropReason {
 
     /** Başlık ayrıştırılamadı (RejectReason ile birlikte loglanır). */
     PARSE,
-
-    /** Yalnızca debug deney süzgeci düşürdü (S6-9). */
-    EXP_FILTER,
 }
 
 /**
