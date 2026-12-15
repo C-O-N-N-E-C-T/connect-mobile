@@ -55,6 +55,12 @@ data class DiscoveredVictimEntity(
     val syncStatus: SyncStatus = SyncStatus.PENDING,
     /** Satırın yerelde son değiştiği an (epoch ms, cihaz saati). */
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    /**
+     * OSP-106 (S6-7, K11): doğrudan (hop 0) kopyanın en son kaydedildiği an; hiç doğrudan kopya alınmadıysa null.
+     * Şema v2'de eklendi (Migrations.MIGRATION_1_2); varsayılanı yoktur. Yalnızca [com.connect.mobile.data.db.dao.VictimDao.touchDirectSeen]
+     * yazar; upsert ve touchLastSeen dokunmaz.
+     */
+    @ColumnInfo(name = "last_direct_seen_at") val lastDirectSeenAt: Long? = null,
 ) {
     companion object {
         /** Şema varsayılanı; [ActivityState.INCONCLUSIVE] adıyla birebir aynı olmalı (JVM testi denetler). */

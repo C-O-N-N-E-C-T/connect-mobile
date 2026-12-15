@@ -36,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -69,6 +71,9 @@ import com.connect.mobile.ui.theme.ConnectPalette
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+
+/** OSP-106: detaydaki sinyal yolu satırı (androidTest: VictimDetailScreenTest). */
+const val VICTIM_SIGNAL_PATH_TAG = "victim_signal_path"
 
 /**
  * OSP-93 (#11): kurtarıcı afetzede akışı. Liste ↔ detay yığını; detay yalnızca bir afetzede seçilince açılır.
@@ -253,6 +258,7 @@ fun VictimDetailScreen(
                         )
                         ActivityBadge(state.card.activity)
                         CardFacts(state.card)
+                        SignalPath(state.card)
                     }
                     HealthCard(state.health)
                     NotesCard(
@@ -265,6 +271,22 @@ fun VictimDetailScreen(
             }
         }
     }
+}
+
+/** OSP-106 (S6-7): detayda sinyal yolu: "Doğrudan sinyal" ya da "Aktarıldı – N atlama" (çoğul doğru, EN/TR). */
+@Composable
+private fun SignalPath(card: VictimCardUi) {
+    val text = if (card.relayed) {
+        pluralStringResource(R.plurals.victims_relayed_hops, card.hopCount, card.hopCount)
+    } else {
+        stringResource(R.string.victims_direct_signal)
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = ConnectPalette.Text,
+        modifier = Modifier.testTag(VICTIM_SIGNAL_PATH_TAG),
+    )
 }
 
 @Composable

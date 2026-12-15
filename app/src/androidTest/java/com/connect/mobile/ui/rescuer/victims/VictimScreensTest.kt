@@ -39,6 +39,7 @@ class VictimScreensTest {
         lastSeenAtMs = 0L,
         liveDurationMin = 7,
         relayed = true,
+        hopCount = 2,
         signalLost = signalLost,
         activity = activity,
     )

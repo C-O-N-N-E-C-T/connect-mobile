@@ -26,7 +26,8 @@ interface VictimRepository {
      *    seq hiçbir içeriği ezmez; first_seen_at hiç değişmez);
      * 2. seq kayıtlıdan küçük değilse (eşit ya da yeni) ve zamanca en yeni yakalamaysa last_seen_at /
      *    last_rssi / last_hop_count güncellenir; eski seq hiçbir alanı değiştirmez;
-     * 3. her yakalama (eski seq dahil) victim_observations'a ayrı satır olarak eklenir.
+     * 3. hop 0 (doğrudan) yakalamada last_direct_seen_at ileri alınır (OSP-106, K11; seq koşulu yok);
+     * 4. her yakalama (eski seq dahil) victim_observations'a ayrı satır olarak eklenir.
      *
      * 30 sn RSSI seyreltmesi bu katmanın işi değildir (tarayıcı #6 yapar); burada gelen her çağrı yazılır.
      * UInt16 seq taşması (65535 → 0) kapsam dışıdır; bkz. VictimDao.upsertBySequenceRaw.
@@ -78,6 +79,7 @@ class RoomVictimRepository(
             val dao = db.victimDao()
             dao.upsertBySequence(victim)
             dao.touchLastSeen(packet.sessionId, packet.seqNum, observedAtMs, rssi, packet.hopCount, now)
+            if (packet.hopCount == 0) dao.touchDirectSeen(packet.sessionId, observedAtMs)
             dao.insertObservation(observation)
         }
     }

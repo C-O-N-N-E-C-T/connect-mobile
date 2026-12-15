@@ -10,6 +10,12 @@ object VictimListRules {
     /** Bu süre boyunca paket alınmazsa "Sinyal kaybı" gösterilir. */
     const val SIGNAL_LOST_MS: Long = 5 * 60_000L
 
+    /**
+     * OSP-106 (K11): doğrudan kopya bu süre içinde kaydedildiyse afetzede "Doğrudan" gösterilir; aktarılmış kopyalar
+     * gelmeye devam etse bile. Sınır dahildir (tam 60 sn önce = hâlâ doğrudan).
+     */
+    const val DIRECT_FRESHNESS_MS: Long = 60_000L
+
     /** Saha notu en fazla bu kadar karakter (kırpılmadan önce boşluklar atılır). */
     const val NOTE_MAX_CHARS: Int = 500
 
@@ -20,8 +26,18 @@ object VictimListRules {
     fun isSignalLost(v: DiscoveredVictim, nowMs: Long): Boolean =
         nowMs - v.lastSeenAtMs >= SIGNAL_LOST_MS
 
-    /** Hop 0 = sinyal doğrudan afetzededen geldi; 0'dan büyük = bir veya daha fazla aktarmadan geçti. */
-    fun isRelayed(v: DiscoveredVictim): Boolean = v.lastHopCount > 0
+    /**
+     * OSP-106 (S6-7, K11): son [DIRECT_FRESHNESS_MS] içinde doğrudan (hop 0) kopya kaydedildiyse ya da son yakalama
+     * zaten doğrudansa "Doğrudan". Doğrudan kopyalar kesilince durum ancak tazelik süresi dolunca "Aktarılmış"a
+     * döner; aktarılmış kopyalar arada gelse de gidip gelmez.
+     */
+    fun isDirect(v: DiscoveredVictim, nowMs: Long): Boolean {
+        val directAt = v.lastDirectSeenAtMs
+        return (directAt != null && nowMs - directAt <= DIRECT_FRESHNESS_MS) || v.lastHopCount == 0
+    }
+
+    /** [isDirect]'in tersi: sinyal yalnızca bir veya daha fazla aktarıcıdan geliyor. */
+    fun isRelayed(v: DiscoveredVictim, nowMs: Long): Boolean = !isDirect(v, nowMs)
 
     /**
      * Sıralama yalnızca son görülme zamanına göre (yeni önce), eşitlikte oturum kimliğine göre. Tıbbi alanlara

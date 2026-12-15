@@ -52,4 +52,10 @@
     <string name="victims_retry">Try again</string>
     <string name="victims_loading">Loading…</string>
     <string name="victims_note_save_failed">The note could not be saved. Your text is kept; try again.</string>
+    <!-- OSP-106 (S6-7): detayda sinyal yolu. -->
+    <string name="victims_direct_signal">Direct signal</string>
+    <plurals name="victims_relayed_hops">
+        <item quantity="one">Relayed – %d hop</item>
+        <item quantity="other">Relayed – %d hops</item>
+    </plurals>
 </resources>
