@@ -7,7 +7,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** OSP-101 (S6-2, FR-RL-04, AC-09): yineleme önbelleği. Test adları Sprint 6 dokümanının T-2.x numaralarıdır. */
+/** OSP-101 (S6-2, FR-RL-04, AC-09): yineleme önbelleği. Test adları Jira OSP-101 kartının T-2.x numaralarıdır. */
 class RelayDedupCacheTest {
     private val expiry = 60_000L
 
@@ -23,7 +23,10 @@ class RelayDedupCacheTest {
         assertTrue(cache.firstSeen(key(2, 7, 0), 0))
     }
 
-    /** T-2.2: anahtar gerçek ayrıştırıcıdan gelir; farklı hop/ttl ve farklı gövde aynı örneği yeni yapmaz. */
+    /**
+     * T-2.2: anahtar gerçek ayrıştırıcıdan gelir; farklı hop/ttl ve farklı gövde aynı örneği yeni yapmaz.
+     * T-2.3'ün "farklı gövdeli hop 2 kopyası" kısmını da kapsar (üçüncü paket).
+     */
     @Test fun t2_2_hopAndBodyAreNotPartOfKey() {
         val cache = RelayDedupCache(4, expiry)
         val frames = listOf(

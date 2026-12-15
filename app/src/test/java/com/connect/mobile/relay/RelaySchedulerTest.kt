@@ -12,8 +12,8 @@ import java.io.File
 import kotlin.random.Random
 
 /**
- * OSP-101 (S6-2, FR-RL-04/06, AC-09, AC-18): gönderim zamanlayıcısı, tamamen sanal zamanda. Test adları Sprint 6
- * dokümanının T-2.x numaralarıdır.
+ * OSP-101 (S6-2, FR-RL-04/06, AC-09, AC-18): gönderim zamanlayıcısı, tamamen sanal zamanda. Test adları Jira
+ * OSP-101 kartının T-2.x numaralarıdır.
  */
 class RelaySchedulerTest {
     /** Jitter'ı 0 olan ayar: zamanlar elle hesaplanabilir. */
@@ -67,7 +67,7 @@ class RelaySchedulerTest {
 
     // --- Döngü ve jitter ---
 
-    /** T-2.3: 50 kopya dedup'tan geçemez; tam 3 yayın olur. */
+    /** T-2.3, T-2.6, T-2.7: kopya yeni döngü başlatmaz; 50 kopya tek döngü, tam 3 yayın, sonunda pendingCount 0. */
     @Test fun t2_3_duplicatesNeverStartAnotherCycle() {
         val config = RelayConfig()
         val scheduler = scheduler(config, FixedRandom(100))
@@ -86,8 +86,8 @@ class RelaySchedulerTest {
         assertNull(scheduler.nextWakeAtMs())
     }
 
-    /** T-2.6: yayın sayısı = retransmissions. */
-    @Test fun t2_6_exactlyConfiguredNumberOfTransmissions() {
+    /** T-2.8: yayın sayısı = retransmissions. */
+    @Test fun t2_8_exactlyConfiguredNumberOfTransmissions() {
         for (n in listOf(1, 2, 5)) {
             val config = noJitter.copy(retransmissions = n)
             val scheduler = scheduler(config)
@@ -98,8 +98,8 @@ class RelaySchedulerTest {
         }
     }
 
-    /** T-2.7: 1. yayın kabul + jitter'da, sonrakiler önceki yayının bitişi + jitter'da. */
-    @Test fun t2_7_everyAttemptIsJittered() {
+    /** T-2.9: 1. yayın kabul + jitter'da, sonrakiler önceki yayının bitişi + jitter'da. */
+    @Test fun t2_9_everyAttemptIsJittered() {
         val scheduler = scheduler(RelayConfig(), FixedRandom(100, 1_000, 550))
         accepted(scheduler.offer(relayItem(), 0))
         assertNull(scheduler.due(99))
@@ -120,8 +120,8 @@ class RelaySchedulerTest {
         assertEquals(0, scheduler.pendingCount())
     }
 
-    /** T-2.8: 10 000 çekilişte iki uç da görülür, ortalama 550 ± 15. */
-    @Test fun t2_8_jitterIsUniformAndInclusive() {
+    /** T-2.10: 10 000 çekilişte iki uç da görülür, ortalama 550 ± 15. */
+    @Test fun t2_10_jitterIsUniformAndInclusive() {
         val scheduler = scheduler(RelayConfig(), Random(1))
         val draws = List(10_000) { scheduler.jitter() }
         assertEquals(100L, draws.min())
@@ -129,8 +129,8 @@ class RelaySchedulerTest {
         assertEquals(550.0, draws.average(), 15.0)
     }
 
-    /** T-2.9: jitter 0 ise hemen. */
-    @Test fun t2_9_zeroJitterIsImmediatelyDue() {
+    /** T-2.11: jitter 0 ise hemen. */
+    @Test fun t2_11_zeroJitterIsImmediatelyDue() {
         val scheduler = scheduler()
         accepted(scheduler.offer(relayItem(), 0))
         assertEquals(1, scheduler.due(0)?.attempt)
@@ -138,8 +138,8 @@ class RelaySchedulerTest {
 
     // --- Oturum hız sınırı ---
 
-    /** T-2.10: sınır tam lastCycleStart + aralık. */
-    @Test fun t2_10_rateWindowBoundaryIsExact() {
+    /** T-2.12: sınır tam lastCycleStart + aralık. */
+    @Test fun t2_12_rateWindowBoundaryIsExact() {
         val scheduler = scheduler(noJitter.copy(retransmissions = 1))
         accepted(scheduler.offer(relayItem(seq = 1), 0))
         val first = scheduler.due(0)!!
@@ -151,8 +151,8 @@ class RelaySchedulerTest {
         assertEquals(2 to 1, tx.key.seq to tx.attempt)
     }
 
-    /** T-2.11: başka oturum sınırdan etkilenmez, yalnızca tek yuvayı bekler. */
-    @Test fun t2_11_otherSessionIsNotRateLimited() {
+    /** T-2.13: başka oturum sınırdan etkilenmez, yalnızca tek yuvayı bekler. */
+    @Test fun t2_13_otherSessionIsNotRateLimited() {
         val scheduler = scheduler()
         scheduler.offer(relayItem(sessionId = 1), 0)
         val first = scheduler.due(0)!!
@@ -163,8 +163,8 @@ class RelaySchedulerTest {
         assertEquals(2L, scheduler.due(2_000)?.key?.sessionId)
     }
 
-    /** T-2.12: 60 sn boyunca 100 ms'de bir yeni seq; tam 13 başlangıç, aralar tam 5000 ms. */
-    @Test fun t2_12_floodFromOneSession() {
+    /** T-2.14: 60 sn boyunca 100 ms'de bir yeni seq; tam 13 başlangıç, aralar tam 5000 ms. */
+    @Test fun t2_14_floodFromOneSession() {
         val config = noJitter.copy(retransmissions = 1)
         val scheduler = scheduler(config)
         val offers = (0 until 600).map { it * 100L to relayItem(seq = it) }
@@ -179,8 +179,8 @@ class RelaySchedulerTest {
         assertEquals(1, maxWaiting)
     }
 
-    /** T-2.13: 10 sn'de bir güncelleme varsayılan ayarlarla hiç engellenmez (AC-07). */
-    @Test fun t2_13_defaultsDoNotBlockNormalRate() {
+    /** T-2.15: 10 sn'de bir güncelleme varsayılan ayarlarla hiç engellenmez (AC-07). */
+    @Test fun t2_15_defaultsDoNotBlockNormalRate() {
         val config = RelayConfig()
         val scheduler = scheduler(config, Random(3))
         val starts = drive(scheduler, config, (0 until 60).map { it * 10_000L to relayItem(seq = it) })
@@ -279,8 +279,8 @@ class RelaySchedulerTest {
 
     // --- Yer değiştirme ve STALE ---
 
-    /** T-2.14: yeni seq bekleyenin yerine geçer, eski seq düşer, yalnızca 11 iletilir. */
-    @Test fun t2_14_newerReplacesOlderIsStale() {
+    /** T-2.16: yeni seq bekleyenin yerine geçer, eski seq düşer, yalnızca 11 iletilir. */
+    @Test fun t2_16_newerReplacesOlderIsStale() {
         val scheduler = scheduler(noJitter.copy(retransmissions = 1))
         scheduler.offer(relayItem(seq = 5), 0)
         scheduler.onTransmitted(scheduler.due(0)!!, 2_000)
@@ -297,8 +297,8 @@ class RelaySchedulerTest {
         assertEquals(0, scheduler.pendingCount())
     }
 
-    /** T-2.15: 16 bitlik seri aritmetiğin sarma ve yarı aralık sınırları. */
-    @Test fun t2_15_sequenceWrapAround() {
+    /** T-2.17: 16 bitlik seri aritmetiğin sarma ve yarı aralık sınırları. */
+    @Test fun t2_17_sequenceWrapAround() {
         fun offerOver(waiting: Int, incoming: Int): OfferResult {
             val scheduler = scheduler()
             accepted(scheduler.offer(relayItem(seq = waiting), 0))
@@ -317,8 +317,8 @@ class RelaySchedulerTest {
         dropped(DropReason.STALE, scheduler.offer(relayItem(seq = 10), 0))
     }
 
-    /** T-2.16: başlamış döngü yeni seq geldi diye kesilmez. */
-    @Test fun t2_16_startedCycleIsNotCut() {
+    /** T-2.18: başlamış döngü yeni seq geldi diye kesilmez. */
+    @Test fun t2_18_startedCycleIsNotCut() {
         val scheduler = scheduler()
         val results = mutableListOf<OfferResult>()
         val starts = drive(
@@ -362,8 +362,8 @@ class RelaySchedulerTest {
 
     // --- Sınırlı kuyruk ---
 
-    /** T-2.17: dolu kuyruk yeni öğeyi reddeder, eldekileri atmaz; yer değiştirme doluyken de olur. */
-    @Test fun t2_17_fullQueueRejectsNewButAllowsReplacement() {
+    /** T-2.19: dolu kuyruk yeni öğeyi reddeder, eldekileri atmaz; yer değiştirme doluyken de olur. */
+    @Test fun t2_19_fullQueueRejectsNewButAllowsReplacement() {
         val config = noJitter.copy(maxPending = 2, retransmissions = 1)
         val scheduler = scheduler(config)
         accepted(scheduler.offer(relayItem(sessionId = 1, seq = 5), 0))
@@ -415,12 +415,12 @@ class RelaySchedulerTest {
         relayItem(sessionId = session, ttl = content.first, hop = content.second, data = content.third)
 
     /**
-     * T-2.18 (a). Dokümandaki "iletim sırası = teklif sırası" yalnızca başlangıç zamanları eşitken geçerlidir:
+     * T-2.20 (a). Karttaki "iletim sırası = teklif sırası" yalnızca başlangıç zamanları eşitken geçerlidir:
      * asıl kural "önce başlangıç zamanı, sonra kabul sırası"dır ve rastgele jitter iki öğeye farklı gecikme
      * çekince sonra gelen doğal olarak öne geçebilir. Bu yüzden iki bölüm var; burada jitter sabit (min == max)
      * ve hangi içerik önce teklif edilirse edilsin sıra teklif sırasıdır.
      */
-    @Test fun t2_18a_orderIsOfferOrderWhenJitterIsFixed() {
+    @Test fun t2_20a_orderIsOfferOrderWhenJitterIsFixed() {
         val config = RelayConfig(jitterMinMs = 300, jitterMaxMs = 300)
         for (seed in 0 until 1_000) for ((x, y) in contentPairs) {
             fun run(first: RelayItem, second: RelayItem): List<Start> =
@@ -435,10 +435,10 @@ class RelaySchedulerTest {
     }
 
     /**
-     * T-2.18 (b). Jitter'lı halde sıra tohumdan tohuma değişebilir ama İÇERİKTEN bağımsız olmalıdır: aynı tohumla
+     * T-2.20 (b). Jitter'lı halde sıra tohumdan tohuma değişebilir ama İÇERİKTEN bağımsız olmalıdır: aynı tohumla
      * iki oturumun gövdeleri (ya da hop/ttl'leri) yer değiştirince her yayının zamanı ve oturumu birebir aynıdır.
      */
-    @Test fun t2_18b_contentNeverChangesOrderOrTiming() {
+    @Test fun t2_20b_contentNeverChangesOrderOrTiming() {
         val config = RelayConfig()
         var overtakes = 0
         for (seed in 0 until 1_000) for ((x, y) in contentPairs) {
@@ -455,7 +455,7 @@ class RelaySchedulerTest {
     }
 
     /**
-     * T-2.19. ByteArray final'dır, okumayı yakalayan bir sarmalayıcı yazılamaz. Yerine üç kanıt:
+     * T-2.21. ByteArray final'dır, okumayı yakalayan bir sarmalayıcı yazılamaz. Yerine üç kanıt:
      * (1) yayına aynı dizi nesnesi geçer ve içeriği önceden alınan kopyayla aynı kalır;
      * (2) boş bir dizi bütün döngüyü sorunsuz tamamlar — herhangi bir indeks okunsaydı istisna fırlardı;
      * (3) kaynakta data yalnızca aktarılır: indeksleme, üye çağrısı, döngü ya da item.hop/item.ttl yoktur.
@@ -500,8 +500,8 @@ class RelaySchedulerTest {
 
     // --- Tek yuva ---
 
-    /** T-2.20: uçuşta tek yayın; aynı ana planlılar kabul sırasıyla. */
-    @Test fun t2_20_singleSlotFifo() {
+    /** T-2.22: uçuşta tek yayın; aynı ana planlılar kabul sırasıyla. */
+    @Test fun t2_22_singleSlotFifo() {
         val scheduler = scheduler()
         for (s in 1L..3L) scheduler.offer(relayItem(sessionId = s), 0)
         val first = scheduler.due(0)!!
@@ -533,8 +533,8 @@ class RelaySchedulerTest {
 
     // --- clear ---
 
-    /** T-2.21: clear her şeyi siler; uçuştaki yayının geç gelen bitişi etkisizdir. */
-    @Test fun t2_21_clearResetsEverything() {
+    /** T-2.23: clear her şeyi siler; uçuştaki yayının geç gelen bitişi etkisizdir. */
+    @Test fun t2_23_clearResetsEverything() {
         val scheduler = scheduler()
         val item = relayItem(sessionId = 1, seq = 1)
         scheduler.offer(item, 0)
