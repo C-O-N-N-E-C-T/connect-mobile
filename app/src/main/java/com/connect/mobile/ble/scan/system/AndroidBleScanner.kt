@@ -1,4 +1,4 @@
-package com.connect.mobile.rescuer.scan.system
+package com.connect.mobile.ble.scan.system
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
@@ -8,22 +8,28 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import com.connect.mobile.ble.scan.BleScannerPort
 import com.connect.mobile.protocol.SosProtocol
-import com.connect.mobile.rescuer.scan.BleScannerPort
 import com.connect.mobile.util.AppLogger
 
 /**
- * OSP-89: Donanım `ScanFilter` (üretici kimliği `0xFFFF` + `"CN"` maskesi) kullanarak ekran açık
- * ve kilitliyken çalışan Android BLE tarayıcısı.
+ * OSP-89 / OSP-107: Donanım `ScanFilter` (üretici kimliği `0xFFFF` + `"CN"` maskesi) kullanarak
+ * ekran açık ve kilitliyken çalışan ortak Android BLE tarayıcısı (kurtarıcı ve aktarıcı tarafından paylaşılır).
  *
- * `startScan` / `stopScan` çağrıları öncesinde [com.connect.mobile.rescuer.scan.RescuerScanGate]
- * tarafından izin ön koşulları doğrulanır ve ayrıca `SecurityException` / `IllegalStateException`
- * yakalanarak çökme önlenir.
+ * `startScan` / `stopScan` çağrıları öncesinde çağıran katman (ör. `RescuerScanGate`) tarafından
+ * izin ön koşulları doğrulanır ve ayrıca `SecurityException` / `IllegalStateException` yakalanarak çökme önlenir.
+ *
+ * @param scanMode Android `ScanSettings.SCAN_MODE_*` değeri (varsayılan `SCAN_MODE_BALANCED`).
  */
 class AndroidBleScanner(
     context: Context,
     private val logger: AppLogger = AppLogger.NONE,
+    private val scanMode: Int = ScanSettings.SCAN_MODE_BALANCED,
 ) : BleScannerPort {
+
+    init {
+        require(scanMode in VALID_SCAN_MODES) { "Geçersiz BLE scanMode: $scanMode" }
+    }
 
     private val appContext = context.applicationContext
     private val lock = Any()
@@ -61,7 +67,7 @@ class AndroidBleScanner(
             .build()
 
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+            .setScanMode(scanMode)
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
             .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
@@ -93,7 +99,7 @@ class AndroidBleScanner(
                 activeCallback = callback
             }
             scanner.startScan(listOf(filter), settings, callback)
-            logger.debug("OSP-89 BLE scan started with hardware ScanFilter (0xFFFF + CN)")
+            logger.debug("OSP-89/OSP-107 BLE scan started with hardware ScanFilter (0xFFFF + CN), scanMode=$scanMode")
             true
         } catch (e: SecurityException) {
             logger.debug("OSP-89 BLE scan denied: ${e.javaClass.simpleName}")
@@ -134,5 +140,14 @@ class AndroidBleScanner(
                 activeCallback = null
             }
         }
+    }
+
+    private companion object {
+        val VALID_SCAN_MODES = setOf(
+            ScanSettings.SCAN_MODE_OPPORTUNISTIC,
+            ScanSettings.SCAN_MODE_LOW_POWER,
+            ScanSettings.SCAN_MODE_BALANCED,
+            ScanSettings.SCAN_MODE_LOW_LATENCY,
+        )
     }
 }

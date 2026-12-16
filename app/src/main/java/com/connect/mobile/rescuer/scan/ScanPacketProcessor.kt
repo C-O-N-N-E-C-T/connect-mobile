@@ -1,5 +1,6 @@
 package com.connect.mobile.rescuer.scan
 
+import com.connect.mobile.ble.scan.BoundedLruCache
 import com.connect.mobile.data.victims.VictimRepository
 import com.connect.mobile.protocol.DecodeResult
 import com.connect.mobile.protocol.SosCodec

@@ -1,11 +1,10 @@
-package com.connect.mobile.rescuer.scan
+package com.connect.mobile.ble.scan
 
 /**
- * OSP-89: Android bağımlılığı olmayan, sabit kapasiteli LRU önbelleği.
+ * OSP-89 / OSP-107: Android bağımlılığı olmayan, sabit kapasiteli LRU önbelleği.
  *
  * [LinkedHashMap] erişim sırasıyla (`accessOrder = true`) tutulur; kapasite aşıldığında
- * en uzun süredir erişilmeyen kayıt çıkarılır. Eşzamanlı erişim çağıran tarafından
- * (örneğin [ScanPacketProcessor] içindeki Mutex ile) korunur.
+ * en uzun süredir erişilmeyen kayıt çıkarılır. Eşzamanlı erişim çağıran tarafından korunur.
  */
 class BoundedLruCache<K : Any, V : Any>(val capacity: Int) {
     init {

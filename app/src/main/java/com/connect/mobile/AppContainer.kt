@@ -48,11 +48,12 @@ import com.connect.mobile.relay.RelayController
 import com.connect.mobile.relay.system.DataStoreRelayConsentStore
 import com.connect.mobile.readiness.StandbyReadiness
 import com.connect.mobile.readiness.system.AndroidReadinessProbe
+import com.connect.mobile.ble.scan.ScanStartThrottle
+import com.connect.mobile.ble.scan.system.AndroidBleScanner
 import com.connect.mobile.rescuer.scan.FileObservationLogSink
 import com.connect.mobile.rescuer.scan.RescuerScanController
 import com.connect.mobile.rescuer.scan.RescuerScanProbe
 import com.connect.mobile.rescuer.scan.ScanPacketProcessor
-import com.connect.mobile.rescuer.scan.system.AndroidBleScanner
 import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanHost
 import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanProbe
 import com.connect.mobile.sos.broadcast.system.AndroidBatteryReader
@@ -292,6 +293,17 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         probe = rescuerScanProbe,
     )
 
+    /**
+     * OSP-107 (S6-8, FR-RL-03): Uygulama genelinde tekil ve iş parçacığı güvenli (`synchronized`)
+     * BLE tarama başlatma sınırlayıcısı (30 sn'de en fazla 5 başlatma).
+     *
+     * Kurtarıcı ve aktarıcı aynı anda tarama yapmaz (aktarıcı yalnızca afetzede modunda çalışır, K3);
+     * buna rağmen tek ortak örnek, hızlı mod geçişlerinde Android'in uygulama başına tarama başlatma
+     * sınırının aşılmasını önler. Hem [rescuerScanController] hem (S6-3 ile) aktarıcı tarayıcısı
+     * bu örneği paylaşır.
+     */
+    val bleScanThrottle: ScanStartThrottle = ScanStartThrottle()
+
     // OSP-89: kurtarıcı çevrimdışı BLE tarama motoru ve sürüm bazlı hazırlık/izin okuması.
     val rescuerScanProbe: RescuerScanProbe by lazy { AndroidRescuerScanProbe(appContext) }
     val rescuerScanController: RescuerScanController by lazy {
@@ -305,6 +317,7 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
                 logger = log,
                 elapsedClockMs = monotonicClock::elapsedRealtimeMillis,
             ),
+            throttle = bleScanThrottle,
             elapsedClockMs = monotonicClock::elapsedRealtimeMillis,
             logger = log,
             sessionActive = sessionStore.grant.map { it != null },

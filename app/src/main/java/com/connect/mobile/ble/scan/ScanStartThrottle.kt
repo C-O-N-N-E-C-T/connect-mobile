@@ -1,13 +1,17 @@
-package com.connect.mobile.rescuer.scan
+package com.connect.mobile.ble.scan
 
 /**
- * OSP-89: Android'in 30 saniyede en fazla 5 tarama başlatma kısıtına (`throttle`) uymak
- * için kayan pencereli başlatma sınırlayıcı. Saf Kotlin'dir ve monoton saat (`elapsedRealtime`)
- * değerleri üzerinden çalışır.
+ * OSP-89 / OSP-107: Android'in 30 saniyede en fazla 5 tarama başlatma kısıtına (`throttle`) uymak
+ * için kayan pencereli uygulama genelinde ortak başlatma sınırlayıcı. Saf Kotlin'dir ve monoton saat
+ * (`elapsedRealtime`) değerleri üzerinden çalışır.
+ *
+ * Tüm yöntemler [lock] üzerinden `synchronized` ile iş parçacığı güvenlidir (kilit altında I/O veya
+ * IPC yapılmaz). Kurtarıcı ve aktarıcı aynı anda tarama yapmaz (aktarıcı yalnızca afetzede modunda
+ * çalışır, K3); yine de ortak tek örnek hızlı mod geçişlerinde uygulama başına sınırı korur.
  */
 class ScanStartThrottle(
-    private val maxStarts: Int = RescuerScanDefaults.MAX_STARTS_PER_WINDOW,
-    private val windowMs: Long = RescuerScanDefaults.THROTTLE_WINDOW_MS,
+    private val maxStarts: Int = DEFAULT_MAX_STARTS_PER_WINDOW,
+    private val windowMs: Long = DEFAULT_WINDOW_MS,
 ) {
     init {
         require(maxStarts > 0) { "maxStarts 0'dan büyük olmalı: $maxStarts" }
@@ -50,5 +54,10 @@ class ScanStartThrottle(
         while (timestamps.isNotEmpty() && nowElapsedMs - timestamps.first() >= windowMs) {
             timestamps.removeFirst()
         }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_STARTS_PER_WINDOW: Int = 5
+        const val DEFAULT_WINDOW_MS: Long = 30_000L
     }
 }

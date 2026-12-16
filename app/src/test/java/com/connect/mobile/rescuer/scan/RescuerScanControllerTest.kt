@@ -1,5 +1,6 @@
 package com.connect.mobile.rescuer.scan
 
+import com.connect.mobile.ble.scan.BleScannerPort
 import com.connect.mobile.data.victims.DiscoveredVictim
 import com.connect.mobile.data.victims.FieldNote
 import com.connect.mobile.data.victims.VictimRepository
