@@ -32,7 +32,7 @@ class RelayEventLogLineTest {
         )
         assertEquals(
             "relay drop why=exp_filter sid=2712847316 seq=7 seg=0 hop=2 ttl=3 rssi=-60",
-            RelayEngineEvent.Dropped(null, key, 2, 3, -60, local = LocalDropReason.HOP_FILTER).logLine(),
+            RelayEngineEvent.Dropped(DropReason.EXP_FILTER, key, 2, 3, -60).logLine(),
         )
         assertEquals(
             "relay drop why=internal_error rssi=-60",

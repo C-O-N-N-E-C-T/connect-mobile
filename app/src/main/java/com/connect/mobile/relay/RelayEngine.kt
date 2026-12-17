@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicReference
  * @param nextGeneration yayın kuşağı kaynağı; üretimde süreç boyunca artan tek sayaç (RelayRunner). Kuşaklar
  * AndroidBleAdvertiser'ın örnek başına tablosunda çakışmasın diye motor başına 1'den başlatılmaz.
  * @param relayAccepts S6-9 deney süzgeci için tek kanca: ayrıştırmadan sonra, dedup'tan önce gelen hop ile
- * çağrılır; false → [RelayEngineEvent.Dropped] (why = null). Varsayılan her şeyi kabul eder.
+ * çağrılır; false → [RelayEngineEvent.Dropped] (why = [DropReason.EXP_FILTER]). Varsayılan her şeyi kabul eder.
  * @param listener olay alıcısı; motorun coroutine'lerinden, kilit dışında çağrılır, hızlı olmalıdır. Fırlattığı
  * istisna yutulur (motor çökmez).
  */
@@ -177,11 +177,9 @@ class RelayEngine(
             return Handled(listOf(RelayEngineEvent.Dropped(DropReason.PARSE, null, null, null, f.rssi, parsed.reason)))
         }
         val h = (parsed as RelayParseResult.Ok).header
-        // S6-9 kancası: dedup'tan ÖNCE; reddedilen örnek dedup'a yazılmaz.
+        // S6-9 kancası: dedup'tan ÖNCE; reddedilen örnek dedup'a yazılmaz (OSP-108: Dropped(EXP_FILTER)).
         if (!relayAccepts(h.hop)) {
-            return Handled(
-                listOf(RelayEngineEvent.Dropped(null, h.key, h.hop, h.ttl, f.rssi, local = LocalDropReason.HOP_FILTER)),
-            )
+            return Handled(listOf(RelayEngineEvent.Dropped(DropReason.EXP_FILTER, h.key, h.hop, h.ttl, f.rssi)))
         }
         return synchronized(lock) { admit(h, f) }
     }

@@ -16,7 +16,7 @@ internal fun RelayEngineEvent.logLine(): String = when (this) {
         append("relay drop why=")
         append(
             when {
-                local == LocalDropReason.HOP_FILTER -> "exp_filter"
+                // DropReason.EXP_FILTER → "exp_filter" aşağıdaki genel kuraldan gelir (OSP-108).
                 local == LocalDropReason.INTERNAL_ERROR -> "internal_error"
                 reject != null -> "parse:$reject"
                 else -> why?.name?.lowercase() ?: "unknown"

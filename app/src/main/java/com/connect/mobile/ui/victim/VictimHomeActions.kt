@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.connect.mobile.R
+import com.connect.mobile.experiment.DebugEntry
 import com.connect.mobile.ui.theme.ConnectPalette
 
 /**
@@ -43,6 +45,8 @@ fun VictimHomeActions(
     onProfile: () -> Unit,
     onRelay: () -> Unit,
     modifier: Modifier = Modifier,
+    debugEntries: List<DebugEntry> = emptyList(),
+    onDebugEntry: (index: Int) -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -70,8 +74,22 @@ fun VictimHomeActions(
             onClick = onRelay,
             modifier = Modifier.fillMaxWidth(),
         )
+        // OSP-108 (S6-9 madde 6): yalnızca debug derlemesinde dolu (ExperimentHooks.debugEntries); release'te kutu yok.
+        debugEntries.forEachIndexed { index, entry ->
+            HomeActionTile(
+                label = entry.label(),
+                icon = painterResource(R.drawable.ic_settings_gear),
+                onClick = { onDebugEntry(index) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(DEBUG_ENTRY_TAG_PREFIX + index),
+            )
+        }
     }
 }
+
+/** OSP-108: debug kutusunun test etiketi (index ile). */
+const val DEBUG_ENTRY_TAG_PREFIX = "victim_debug_entry_"
 
 /**
  * Kompakt eylem kutusu: lacivert daire içinde beyaz simge (VictimRoleHeader ile aynı dil) ve altında

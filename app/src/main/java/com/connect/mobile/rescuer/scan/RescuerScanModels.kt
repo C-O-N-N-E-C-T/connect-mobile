@@ -31,6 +31,9 @@ sealed interface ScanFrameResult {
     data class AcceptedRssiSample(val packet: SosPacket) : ScanFrameResult
     data class SuppressedDuplicate(val key: ScanKey) : ScanFrameResult
     data class Rejected(val reason: RejectReason) : ScanFrameResult
+
+    /** OSP-108 (S6-9): debug deney hop süzgeci reddetti; saklanmaz, CSV'ye yazılmaz. Release'te oluşmaz. */
+    data class FilteredHop(val hop: Int) : ScanFrameResult
 }
 
 /**

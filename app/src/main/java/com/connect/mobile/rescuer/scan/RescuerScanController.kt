@@ -165,6 +165,8 @@ class RescuerScanController(
                             -> incrementCounter(accepted = 1)
                             is ScanFrameResult.Rejected -> incrementCounter(rejected = 1)
                             is ScanFrameResult.SuppressedDuplicate -> incrementCounter(suppressed = 1)
+                            // OSP-108 (S6-9): deney süzgeci; sayacı debug ekranındadır, kurtarıcı sayaçlarına girmez.
+                            is ScanFrameResult.FilteredHop -> Unit
                         }
                     } catch (e: CancellationException) {
                         throw e

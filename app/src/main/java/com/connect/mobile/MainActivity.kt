@@ -75,6 +75,8 @@ class MainActivity : FragmentActivity() {
                                 profileViewModel = profileViewModel,
                                 relayViewModel = relayViewModel,
                                 onChangeMode = { onChangeMode() },
+                                // OSP-108 (S6-9): debug'da "Experiment tools" kutusu; release'te liste boş.
+                                debugEntries = container.experimentHooks.debugEntries,
                                 modifier = Modifier.padding(padding).consumeWindowInsets(padding),
                             )
                         }

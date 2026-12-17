@@ -452,4 +452,54 @@ class ScanPacketProcessorTest {
         assertNotNull(r.repo.captures.lastOrNull { it.packet.hopCount == 0 })
         assertFalse(r.sink.capturedEvents.drop(1).any { it != CaptureEventKind.RSSI_SAMPLE })
     }
+
+    // --- OSP-108 (S6-9): kurtarıcı deney hop süzgeci ---
+
+    /**
+     * T-9.5 (kurtarıcı yarısı, AC-S6-9.3): rescuerAcceptHop [2]; hop 0, 2, 3 kopyaları → yalnızca hop 2 kaydedilir,
+     * diğerleri FilteredHop.
+     */
+    @Test fun t9_5_rescuerHopFilterRecordsOnlyTheConfiguredHop() = runTest {
+        val repo = FakeVictimRepository()
+        val sink = RecordingLogSink()
+        val processor = ScanPacketProcessor(
+            repository = repo,
+            logSink = sink,
+            elapsedClockMs = { 0L },
+            rescuerAccepts = { it in setOf(2) },
+        )
+        val results = listOf(0, 2, 3).map { hop ->
+            processor.process(SosProtocol.COMPANY_ID, validMfgData(validPacket(sessionId = 0x5000_0000L + hop, hopCount = hop)), -60)
+        }
+        assertEquals(ScanFrameResult.FilteredHop(0), results[0])
+        assertTrue(results[1] is ScanFrameResult.AcceptedFirstSight)
+        assertEquals(ScanFrameResult.FilteredHop(3), results[2])
+        assertEquals(listOf(2), repo.hops)
+        assertEquals(listOf(2), sink.capturedHops)
+    }
+
+    /**
+     * T-9.6 (AC-S6-9.3): kabul edilmeyen hop'lar için depo hiç çağrılmaz ve gerçek CSV'de satır yoktur. Süzülen kopya
+     * dedup önbelleğine de girmez: aynı örnek kabul edilen hop'la hemen gelince ilk görülme olarak kaydedilir.
+     */
+    @Test fun t9_6_filteredHopsNeverReachRepositoryOrCsv() = runTest {
+        val csv = java.io.File.createTempFile("osp108-observations", ".csv").apply { delete(); deleteOnExit() }
+        val repo = FakeVictimRepository()
+        val processor = ScanPacketProcessor(
+            repository = repo,
+            logSink = FileObservationLogSink(csv),
+            elapsedClockMs = { 0L },
+            rescuerAccepts = { it == 0 },
+        )
+        repeat(5) { processor.process(SosProtocol.COMPANY_ID, validMfgData(validPacket(hopCount = 1)), -60) }
+        processor.process(SosProtocol.COMPANY_ID, validMfgData(validPacket(hopCount = 4)), -60)
+        assertTrue(repo.captures.isEmpty())
+        assertFalse("CSV oluşmamalı ya da boş olmalı", csv.exists() && csv.readLines().any { it.isNotBlank() })
+
+        val accepted = processor.process(SosProtocol.COMPANY_ID, validMfgData(validPacket(hopCount = 0)), -60)
+        assertTrue("sonuç: $accepted", accepted is ScanFrameResult.AcceptedFirstSight)
+        assertEquals(listOf(0), repo.hops)
+        val dataRows = csv.readLines().drop(1).filter { it.isNotBlank() }
+        assertEquals(1, dataRows.size)
+    }
 }

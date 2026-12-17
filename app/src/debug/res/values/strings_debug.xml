@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    OSP-108 (S6-9 madde 6): debug-only "Experiment tools" metinleri. Jira gereği YALNIZCA İngilizce; EN/TR eşleşme
+    kuralının (ve *StringsParityTest'lerin) bilerek dışındadır: bu dosya yalnızca debug derlemesine girer, release'te
+    yoktur. translatable="false" lint'in MissingTranslation denetimini de kapatır.
+-->
+<resources>
+    <string name="experiment_tools_title" translatable="false">Experiment tools</string>
+    <string name="experiment_tools_desc" translatable="false">Debug only: hop filters and synthetic SOS</string>
+    <string name="experiment_config_title" translatable="false">Config (files/experiment_config.json)</string>
+    <string name="experiment_config_applied" translatable="false">Config file applied.</string>
+    <string name="experiment_config_defaults" translatable="false">Defaults in use (no valid config file).</string>
+    <string name="experiment_error_line" translatable="false">Error: %1$s</string>
+    <string name="experiment_warning_line" translatable="false">Warning: %1$s</string>
+    <string name="experiment_accept_all" translatable="false">all</string>
+    <string name="experiment_relay_accept_hop" translatable="false">Relay accepts hop: %1$s</string>
+    <string name="experiment_rescuer_accept_hop" translatable="false">Rescuer accepts hop: %1$s</string>
+    <string name="experiment_relay_config" translatable="false">Relay: hopLimit %1$d, retransmissions %2$d, txWindow %3$d ms, jitter %4$d–%5$d ms, scan %6$s</string>
+    <string name="experiment_relay_config_note" translatable="false">Hop filters apply immediately; relay settings apply the next time relay starts.</string>
+    <string name="experiment_synthetic_config" translatable="false">Synthetic: %1$d/min for %2$d min, %3$d session(s), ttl %4$d, hop %5$d, %6$d body variant(s)</string>
+    <string name="experiment_counters_title" translatable="false">Filter counters</string>
+    <string name="experiment_relay_filtered" translatable="false">Relay frames dropped (exp_filter): %1$d</string>
+    <string name="experiment_rescuer_filtered" translatable="false">Rescuer frames not stored: %1$d</string>
+    <string name="experiment_synthetic_title" translatable="false">Synthetic SOS generator</string>
+    <string name="experiment_synthetic_start" translatable="false">Start synthetic</string>
+    <string name="experiment_synthetic_stop" translatable="false">Stop synthetic</string>
+    <string name="experiment_synthetic_idle" translatable="false">Not running.</string>
+    <string name="experiment_synthetic_running" translatable="false">Running. Sessions: %1$s</string>
+    <string name="experiment_synthetic_completed" translatable="false">Finished (duration reached).</string>
+    <string name="experiment_synthetic_failed" translatable="false">Stopped: advertising failed (%1$s).</string>
+    <string name="experiment_refused_sos" translatable="false">Refused: this phone\'s SOS is in countdown or active.</string>
+    <string name="experiment_refused_relay" translatable="false">Refused: relay is active on this phone.</string>
+    <string name="experiment_refused_running" translatable="false">Refused: the generator is already running.</string>
+    <string name="experiment_refused_permission" translatable="false">Refused: Bluetooth (Nearby devices) permission missing.</string>
+    <string name="experiment_refused_start" translatable="false">Refused: the system did not allow the foreground service.</string>
+    <string name="experiment_close" translatable="false">Close</string>
+    <string name="experiment_channel_name" translatable="false">Experiment tools (debug)</string>
+    <string name="experiment_notification_title" translatable="false">Synthetic SOS running</string>
+    <string name="experiment_notification_text" translatable="false">Debug build: advertising synthetic SOS packets</string>
+</resources>
