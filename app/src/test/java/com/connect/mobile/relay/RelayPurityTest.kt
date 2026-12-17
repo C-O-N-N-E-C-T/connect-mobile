@@ -25,6 +25,14 @@ class RelayPurityTest {
         "com.connect.mobile.sos.SosState",
         "com.connect.mobile.mode.AppMode",
         "com.connect.mobile.sos.broadcast.AdvPhase",
+        "com.connect.mobile.sos.broadcast.AdvParams",
+        "com.connect.mobile.sos.broadcast.BleAdvertiserPort",
+        "com.connect.mobile.sos.broadcast.BleCallbacks",
+        "com.connect.mobile.sos.broadcast.BleFailure",
+        "com.connect.mobile.sos.broadcast.BleStatus",
+        "com.connect.mobile.ble.scan.BleScannerPort",
+        "com.connect.mobile.ble.scan.ScanStartThrottle",
+        "com.connect.mobile.ble.scan.ScanRestartPolicy",
     )
 
     /** Altındaki her şey izinli paketler (saf paketler; relay.system. ayrıca yasaklanır). */
@@ -90,6 +98,45 @@ class RelayPurityTest {
     @Test fun systemSubfolderIsExcludedButOtherSubfoldersAreScanned() {
         val names = relayFiles().map { it.relativeTo(root).path }
         assertTrue(names.none { it.startsWith("system${File.separator}") })
+    }
+
+    // --- OSP-102 (S6-3, T-3.6, AC-S6-3.4): aktarıcı gövdeyi hiç çözmez ---
+
+    /** relay/ altındaki BÜTÜN Kotlin dosyaları; system/ DAHİL (Android bağdaştırıcıları da gövdeyi çözemez). */
+    private fun allRelayFiles(): List<File> = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+
+    /** SosCodec.decode / decodePayload çağrısı ya da SosCodec içe aktarımı (yalnızca kod; yorum ve string hariç). */
+    private val bodyDecode = listOf(
+        Regex("""\bSosCodec\s*\.\s*decode\b"""),
+        Regex("""\bdecodePayload\b"""),
+        Regex("""^import\s+com\.connect\.mobile\.protocol\.SosCodec\b"""),
+    )
+
+    private fun decodesBody(line: String): Boolean {
+        val code = codeOnly(line)
+        return bodyDecode.any { it.containsMatchIn(code) }
+    }
+
+    @Test fun relayNeverDecodesBody() {
+        val files = allRelayFiles()
+        assertTrue("relay/system/ taranmalı", files.any { it.parentFile?.name == "system" })
+        val offenders = files.flatMap { f ->
+            f.readLines().mapIndexedNotNull { i, line -> "${f.name}:${i + 1}".takeIf { decodesBody(line) } }
+        }
+        assertTrue("relay/ gövdeyi çözüyor (SosCodec.decode/decodePayload): $offenders", offenders.isEmpty())
+    }
+
+    /** T-3.6 denetiminin kendisi çalışıyor: çağrıyı yakalar, yorumdaki adı yakalamaz. */
+    @Test fun bodyDecodeCheckCatchesTypicalViolations() {
+        assertTrue(decodesBody("val r = SosCodec.decode(companyId, data)"))
+        assertTrue(decodesBody("    val p = SosCodec . decode(c, d) // yorum"))
+        assertTrue(decodesBody("val body = SosCodec.decodePayload(payload)"))
+        assertTrue(decodesBody("import com.connect.mobile.protocol.SosCodec"))
+        assertTrue(decodesBody("import com.connect.mobile.protocol.SosCodec.decode"))
+        assertTrue(!decodesBody(" * Kontroller SosCodec.decode ile AYNI sırada yapılır"))
+        assertTrue(!decodesBody("// SosCodec.decodePayload burada çağrılmaz"))
+        assertTrue(!decodesBody("log(\"SosCodec.decode\")"))
+        assertTrue(!decodesBody("val h = RelayHeaderParser.parse(companyId, data)"))
     }
 
     /** Yorum satırlarını ve string sabitlerini çıkarır. */

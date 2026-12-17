@@ -50,11 +50,33 @@ class FakeBleAdvertiser : BleAdvertiserPort {
 
     val lastGen: Int get() = starts.last().gen
 
+    // OSP-102 (S6-3) eklentisi; varsayılanlar OSP-88 testlerinin davranışını değiştirmez.
+
+    /** Başlatma/durdurma anlarını kaydetmek için saat (aktarıcı testleri sanal saati verir). */
+    var now: () -> Long = { 0L }
+
+    /** (kuşak, an) çiftleri: her start ve stop çağrısı. */
+    val startTimes = mutableListOf<Pair<Int, Long>>()
+    val stopTimes = mutableListOf<Pair<Int, Long>>()
+
+    /**
+     * start null dönünce onStarted'ı eşzamanlı üreten durum: önce [autoStartStatuses] sırası tüketilir, boşsa
+     * [autoStartStatus] kullanılır; ikisi de yoksa (varsayılan) geri çağrı yine testin elindedir ([completeStart]).
+     */
+    var autoStartStatus: BleStatus? = null
+    val autoStartStatuses = ArrayDeque<BleStatus>()
+
     override fun start(generation: Int, params: AdvParams, manufacturerData: ByteArray, callbacks: BleCallbacks): BleFailure? {
         this.callbacks = callbacks
         calls += "start:$generation:${params.phase}:tx=${params.txPowerLevel}"
         starts += StartCall(generation, params, manufacturerData)
-        return startFailures.removeFirstOrNull()
+        startTimes += generation to now()
+        val failure = startFailures.removeFirstOrNull()
+        if (failure == null) {
+            val status = autoStartStatuses.removeFirstOrNull() ?: autoStartStatus
+            if (status != null) completeStart(generation, status)
+        }
+        return failure
     }
 
     override fun setData(generation: Int, manufacturerData: ByteArray): BleFailure? {
@@ -80,6 +102,7 @@ class FakeBleAdvertiser : BleAdvertiserPort {
     override fun stop(generation: Int): BleFailure? {
         calls += "stop:$generation"
         stops += generation
+        stopTimes += generation to now()
         if (stopCallsBack && liveGens.remove(generation)) callbacks?.onStopped(generation)
         return null
     }
