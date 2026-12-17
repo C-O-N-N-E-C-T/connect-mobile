@@ -25,6 +25,14 @@ class RelayPurityTest {
         "com.connect.mobile.sos.SosState",
         "com.connect.mobile.mode.AppMode",
         "com.connect.mobile.sos.broadcast.AdvPhase",
+        "com.connect.mobile.sos.broadcast.AdvParams",
+        "com.connect.mobile.sos.broadcast.BleAdvertiserPort",
+        "com.connect.mobile.sos.broadcast.BleCallbacks",
+        "com.connect.mobile.sos.broadcast.BleFailure",
+        "com.connect.mobile.sos.broadcast.BleStatus",
+        "com.connect.mobile.ble.scan.BleScannerPort",
+        "com.connect.mobile.ble.scan.ScanStartThrottle",
+        "com.connect.mobile.ble.scan.ScanRestartPolicy",
     )
 
     /** Altındaki her şey izinli paketler (saf paketler; relay.system. ayrıca yasaklanır). */
