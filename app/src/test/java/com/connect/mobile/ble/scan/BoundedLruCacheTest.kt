@@ -1,4 +1,4 @@
-package com.connect.mobile.rescuer.scan
+package com.connect.mobile.ble.scan
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -6,13 +6,15 @@ import java.io.File
 
 /**
  * OSP-89: `rescuer/scan/` çekirdek sınıfları (Android Service olan `RescuerScanService.kt`
- * hariç) saf Kotlin kalmalıdır (`android.*`, `androidx.*`, `R`, `rescuer.scan.system.*` yok).
+ * hariç) saf Kotlin kalmalıdır (`android.*`, `androidx.*`, `R`, `rescuer.scan.system.*`,
+ * `ble.scan.system.*` yok).
  */
 class RescuerScanPurityTest {
     private val qualified = Regex("""\bandroidx?\.[a-z]+\.[A-Za-z]|\bcom\.connect\.mobile\.R\b""")
 
     private val allowedAppImports = listOf(
         "import com.connect.mobile.rescuer.scan.",
+        "import com.connect.mobile.ble.scan.",
         "import com.connect.mobile.protocol.",
         "import com.connect.mobile.data.victims.",
         "import com.connect.mobile.readiness.",
@@ -25,7 +27,7 @@ class RescuerScanPurityTest {
         val files = dir.listFiles { f ->
             f.isFile && f.extension == "kt" && f.name != ANDROID_SERVICE_FILE
         }.orEmpty()
-        assertTrue("rescuer/scan çekirdek dosyaları bulunamadı: ${dir.absolutePath}", files.size >= 7)
+        assertTrue("rescuer/scan çekirdek dosyaları bulunamadı: ${dir.absolutePath}", files.size >= 6)
 
         val badImports = files.filter { f ->
             f.readLines().any { line ->
@@ -34,6 +36,7 @@ class RescuerScanPurityTest {
                     t.startsWith("import androidx.") ||
                     t.startsWith("import com.connect.mobile.R") ||
                     t.startsWith("import com.connect.mobile.rescuer.scan.system.") ||
+                    t.startsWith("import com.connect.mobile.ble.scan.system.") ||
                     (t.startsWith("import com.connect.mobile.") && allowedAppImports.none { t.startsWith(it) })
             }
         }
