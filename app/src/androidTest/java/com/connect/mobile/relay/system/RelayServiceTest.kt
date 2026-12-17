@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.connect.mobile.AppContainer
 import com.connect.mobile.ConnectApplication
 import com.connect.mobile.MainActivity
 import com.connect.mobile.readiness.ReadinessPermissions
@@ -31,7 +32,12 @@ class RelayServiceTest {
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context: Context = instrumentation.targetContext
-    private val container = (context.applicationContext as ConnectApplication).container
+    /** AppContainer, yaşam döngüsü gözlemcisi eklediği için ana iş parçacığında kurulmalı. */
+    private val container: AppContainer by lazy {
+        var c: AppContainer? = null
+        instrumentation.runOnMainSync { c = (context.applicationContext as ConnectApplication).container }
+        checkNotNull(c)
+    }
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private var activity: ActivityScenario<MainActivity>? = null
 
