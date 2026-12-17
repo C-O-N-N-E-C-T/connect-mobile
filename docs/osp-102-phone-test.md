@@ -32,3 +32,10 @@ adb shell am instrument -w -r --user 0 -e class com.connect.mobile.relay.system.
 
 ## T-3.14 (three phones, run later with the teammates)
 Procedure: design doc §7.4 steps 1–6. Results and evidence are recorded here after the session.
+
+### Re-check after the review fixes (2026-12-17, S24+, commit 195cd7d)
+- `RelayServiceTest`: OK (2 tests).
+- R1 (RELAY_START immediately followed by RELAY_STOP, 3 runs): `started=true` / `stopped=true` each time; no crash,
+  no "did not then call startForeground"; afterwards no active 9103 notification and no RelayService.
+- R2 (relay running, then RELAY_STOP immediately followed by RELAY_START): service and notification 9103 still active
+  8 s later (the start is not lost); a final RELAY_STOP removes both. No FATAL/ANR in logcat for the whole session.
