@@ -5,10 +5,12 @@ import com.connect.mobile.ble.scan.ScanStartThrottle
 import com.connect.mobile.protocol.SosProtocol
 import com.connect.mobile.sos.broadcast.BleStatus
 import com.connect.mobile.sos.broadcast.FakeBleAdvertiser
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
 // OSP-102 (S6-3): RelayEngine / RelayRunner testlerinin sahteleri (tasarım §7.1). Kerem'in RelayTestDoubles.kt
@@ -110,4 +112,46 @@ internal class EngineRig(
     fun start(): Job = scope.backgroundScope.launch { engine.run() }
 
     inline fun <reified T : RelayEngineEvent> of(): List<T> = events.filterIsInstance<T>()
+}
+
+/** RelayRunner testleri: yayıncı ve tarayıcı sahteleri bütün motorlarda ortaktır (üretimdeki tek örnekler gibi). */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class RunnerRig(scope: TestScope, stopCallsBack: Boolean = false) {
+    val clock: () -> Long = { scope.testScheduler.currentTime }
+    val scanner = FakeRelayScanner()
+    val advertiser = FakeBleAdvertiser().apply {
+        now = clock
+        autoStartStatus = BleStatus.SUCCESS
+        this.stopCallsBack = stopCallsBack
+    }
+    val throttle = ScanStartThrottle()
+    var enginesMade = 0
+    val runner = RelayRunner(engineFactory = { listener, nextGeneration ->
+        enginesMade++
+        val config = RelayConfig.DEFAULT
+        RelayEngine(
+            config = config,
+            scanner = scanner,
+            advertiser = advertiser,
+            dedup = RelayDedupCache(config.dedupCapacity, config.dedupExpiryMs),
+            scheduler = RelayScheduler(config, FixedRandom(100)),
+            clock = clock,
+            scanThrottle = throttle,
+            nextGeneration = nextGeneration,
+            listener = listener,
+        )
+    })
+}
+
+/** Elle boşaltılan dağıtıcı: bir işin (ör. iptal edilmiş motorun finally'si) ne zaman çalışacağını test seçer. */
+internal class ManualDispatcher : CoroutineDispatcher() {
+    private val queue = ArrayDeque<Runnable>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        queue.addLast(block)
+    }
+
+    fun drain() {
+        while (queue.isNotEmpty()) queue.removeFirst().run()
+    }
 }

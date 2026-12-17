@@ -4,7 +4,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -56,9 +56,21 @@ class RelayRunner(
 
     private var wanted = false
 
-    /** Son başlatılan iş ve motoru; [detach]'tan sonra da tutulur ki [stop] yine bekleyebilsin. */
-    private var job: Job? = null
-    private var engine: RelayEngine? = null
+    /** Bir motor çalıştırması: işi ve motoru. */
+    private class Run(val job: Job, val engine: RelayEngine)
+
+    /**
+     * Henüz [stop] ile beklenmemiş çalıştırmalar (iptal edilmiş ama finally'si bitmemiş olanlar dahil) ve en
+     * sonuncusu. Sonuncu [detach]/[stop]'tan sonra da tutulur ki [stop] yine bekleyebilsin.
+     */
+    private val runs = mutableListOf<Run>()
+    private var latest: Run? = null
+
+    /**
+     * Servis başlatma/durdurma kararları (review R1/R2/R3/R5). Runner'a aittir ki başlatıcı ve servis aynı nesneyi
+     * görsün (AppContainer'a satır eklemeden).
+     */
+    val serviceLifecycle: RelayServiceLifecycle = RelayServiceLifecycle(this)
 
     /** Başlatıcı servisi başlatmadan ÖNCE çağırır. */
     fun want() {
@@ -68,44 +80,68 @@ class RelayRunner(
     fun isWanted(): Boolean = synchronized(lock) { wanted }
 
     /**
+     * Başarısız bir başlatma isteğinin [want]'ını geri alır; hiçbir işi iptal ETMEZ (review R3: çalışan motor,
+     * reddedilen tekrar başlatma yüzünden durmamalı).
+     */
+    fun withdrawWant() {
+        synchronized(lock) { wanted = false }
+    }
+
+    /**
      * Servis ön plana geçtikten sonra çağırır: istenmişse motoru [serviceScope]'ta başlatır ve true döner; zaten
      * çalışıyorsa yeni motor kurmadan true. İstenmemişse (arada stop, yapışkan yeniden başlatma) false: servis
      * kendini durdurmalıdır.
+     *
+     * Review R4: iptal edilmiş ama henüz bitmemiş eski iş varsa yeni motor onun bitmesini (finally'deki tarama ve
+     * yayın stop çağrıları) BEKLER; iki motor hiçbir an üst üste binmez.
      */
     fun attach(serviceScope: CoroutineScope): Boolean = synchronized(lock) {
         if (!wanted) return false
-        if (job?.isActive == true) return true
+        if (latest?.job?.isActive == true) return true
+        runs.removeAll { it.job.isCompleted && it !== latest }
+        val previous = runs.map { it.job }.filterNot { it.isCompleted }
         val newEngine = engineFactory({ _events.tryEmit(it) }, { generations.incrementAndGet() })
-        val newJob = serviceScope.launch(start = CoroutineStart.LAZY) { runSafely(newEngine) }
-        engine = newEngine
-        job = newJob
+        val newJob = serviceScope.launch(start = CoroutineStart.LAZY) {
+            for (old in previous) old.join()
+            runSafely(newEngine)
+        }
+        val run = Run(newJob, newEngine)
+        runs += run
+        latest = run
         _running.value = true
         newJob.invokeOnCompletion {
-            synchronized(lock) { if (job === newJob) _running.value = false }
+            synchronized(lock) { if (latest === run) _running.value = false }
         }
         newJob.start()
         !newJob.isCancelled
     }
 
     /**
-     * K4 durdurması: istenmez yapar, motor işini iptal edip BİTMESİNİ bekler (finally'de tarama ve yayın stop
-     * çağrıları yapılmıştır), sonra son canlı setin onStopped'ını en çok [stopConfirmMs] bekler. Birden çok kez
-     * ya da [detach]'tan sonra çağrılabilir.
+     * K4 durdurması: istenmez yapar, BÜTÜN motor işlerini iptal edip bitmelerini bekler (finally'de tarama ve yayın
+     * stop çağrıları yapılmıştır; review R4: yalnız en yenisi değil), sonra canlı setlerin onStopped'ını toplam en
+     * çok [stopConfirmMs] bekler. Birden çok kez ya da [detach]'tan sonra çağrılabilir.
      */
     suspend fun stop() {
-        val (lastJob, lastEngine) = synchronized(lock) {
+        val snapshot = synchronized(lock) {
             wanted = false
-            job to engine
+            runs.toList()
         }
-        lastJob?.cancelAndJoin()
-        lastEngine?.awaitAdvertiserIdle(stopConfirmMs)
+        for (run in snapshot) run.job.cancel()
+        for (run in snapshot) run.job.join()
+        withTimeoutOrNull(stopConfirmMs) {
+            for (run in snapshot) run.engine.awaitAdvertiserIdle(Long.MAX_VALUE)
+        }
+        synchronized(lock) { runs.removeAll { it in snapshot && it !== latest } }
     }
 
-    /** Servis onDestroy / ACTION_STOP: istenmez yapar ve işi iptal eder; beklemez (servis kapsamı zaten kapanıyor). */
+    /**
+     * ACTION_STOP ve servisin izin/ön plan hatası yolları: istenmez yapar ve son işi iptal eder; beklemez. Servisin
+     * onDestroy'u bunu ÇAĞIRMAZ (review R2): eski örneğin geç onDestroy'u yeni başlatmanın isteğini silmesin.
+     */
     fun detach() {
         synchronized(lock) {
             wanted = false
-            job?.cancel()
+            latest?.job?.cancel()
         }
     }
 

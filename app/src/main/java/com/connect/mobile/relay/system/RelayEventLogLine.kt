@@ -1,5 +1,6 @@
 package com.connect.mobile.relay.system
 
+import com.connect.mobile.relay.LocalDropReason
 import com.connect.mobile.relay.RelayEngineEvent
 
 /**
@@ -15,9 +16,10 @@ internal fun RelayEngineEvent.logLine(): String = when (this) {
         append("relay drop why=")
         append(
             when {
-                why == null -> "exp_filter"
+                local == LocalDropReason.HOP_FILTER -> "exp_filter"
+                local == LocalDropReason.INTERNAL_ERROR -> "internal_error"
                 reject != null -> "parse:$reject"
-                else -> why.name.lowercase()
+                else -> why?.name?.lowercase() ?: "unknown"
             },
         )
         key?.let { append(" sid=${it.sessionId} seq=${it.seq} seg=${it.segIdx}") }

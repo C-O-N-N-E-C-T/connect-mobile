@@ -161,11 +161,13 @@ class RelayEngine(
             val handled = try {
                 handle(frame)
             } catch (_: RuntimeException) {
-                null // Sözleşmeye göre olmaz; tek bozuk çerçeve motoru düşürmesin (AC-S6-3.5).
+                // Sözleşmeye göre olmaz; tek bozuk çerçeve motoru düşürmesin (AC-S6-3.5). Yine de rx olayı üretilir:
+                // işlenen her çerçeveye tam bir rx olayı (review R6).
+                Handled(listOf(internalErrorDrop(frame)))
             }
             processed.incrementAndGet()
-            handled?.events?.forEach(::emit)
-            if (handled?.accepted == true) wake.trySend(Unit)
+            handled.events.forEach(::emit)
+            if (handled.accepted) wake.trySend(Unit)
         }
     }
 
@@ -177,10 +179,15 @@ class RelayEngine(
         val h = (parsed as RelayParseResult.Ok).header
         // S6-9 kancası: dedup'tan ÖNCE; reddedilen örnek dedup'a yazılmaz.
         if (!relayAccepts(h.hop)) {
-            return Handled(listOf(RelayEngineEvent.Dropped(null, h.key, h.hop, h.ttl, f.rssi)))
+            return Handled(
+                listOf(RelayEngineEvent.Dropped(null, h.key, h.hop, h.ttl, f.rssi, local = LocalDropReason.HOP_FILTER)),
+            )
         }
         return synchronized(lock) { admit(h, f) }
     }
+
+    private fun internalErrorDrop(f: Frame) =
+        RelayEngineEvent.Dropped(null, null, null, null, f.rssi, local = LocalDropReason.INTERNAL_ERROR)
 
     /** [lock] altında: dedup → decide → rewrite → offer. */
     private fun admit(h: RelayHeader, f: Frame): Handled {

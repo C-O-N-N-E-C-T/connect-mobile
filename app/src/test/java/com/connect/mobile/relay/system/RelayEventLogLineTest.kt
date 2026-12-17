@@ -2,6 +2,7 @@ package com.connect.mobile.relay.system
 
 import com.connect.mobile.protocol.RejectReason
 import com.connect.mobile.relay.DropReason
+import com.connect.mobile.relay.LocalDropReason
 import com.connect.mobile.relay.RelayEngineEvent
 import com.connect.mobile.relay.RelayKey
 import com.connect.mobile.sos.broadcast.BleFailure
@@ -31,7 +32,11 @@ class RelayEventLogLineTest {
         )
         assertEquals(
             "relay drop why=exp_filter sid=2712847316 seq=7 seg=0 hop=2 ttl=3 rssi=-60",
-            RelayEngineEvent.Dropped(null, key, 2, 3, -60).logLine(),
+            RelayEngineEvent.Dropped(null, key, 2, 3, -60, local = LocalDropReason.HOP_FILTER).logLine(),
+        )
+        assertEquals(
+            "relay drop why=internal_error rssi=-60",
+            RelayEngineEvent.Dropped(null, null, null, null, -60, local = LocalDropReason.INTERNAL_ERROR).logLine(),
         )
     }
 

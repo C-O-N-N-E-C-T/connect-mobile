@@ -31,8 +31,7 @@ sealed interface RelayEngineEvent {
      * rx act=drop.
      * - [why] PARSE: başlık ayrıştırılamadı; [key], [hop], [ttl] null, [reject] dolu (log: parse:<RejectReason>).
      * - [why] TTL_EXHAUSTED / HOP_LIMIT: RelayRules.decide; STALE / QUEUE_FULL: RelayScheduler.offer.
-     * - [why] null: deney süzgeci relayAccepts(hop) reddetti (S6-9 exp_filter). DropReason'da henüz EXP_FILTER
-     *   yok; S6-9 o değeri eklediğinde null'un yerini alabilir. Üretimde (varsayılan "hepsini kabul et") hiç oluşmaz.
+     * - [why] null: neden Kerem'in DropReason'ında yok, [local] doludur (bkz. [LocalDropReason]).
      */
     data class Dropped(
         val why: DropReason?,
@@ -41,6 +40,7 @@ sealed interface RelayEngineEvent {
         val ttl: Int?,
         val rssi: Int,
         val reject: RejectReason? = null,
+        val local: LocalDropReason? = null,
     ) : RelayEngineEvent
 
     /**
@@ -76,4 +76,19 @@ sealed interface RelayEngineEvent {
      * [fatal]: art arda en az [RelayEngine.FATAL_FAILURE_THRESHOLD] başarısızlık (S6-4: SCANNER_ERROR).
      */
     data class ScannerFailed(val code: Int, val fatal: Boolean) : RelayEngineEvent
+}
+
+/**
+ * OSP-102: Kerem'in [DropReason]'ında olmayan, motorun kendi düşürme nedenleri ([RelayEngineEvent.Dropped.local];
+ * o zaman `why` null'dur).
+ */
+enum class LocalDropReason {
+    /**
+     * Deney süzgeci relayAccepts(hop) reddetti (S6-9 exp_filter). DropReason'da henüz EXP_FILTER yok; S6-9 o değeri
+     * eklediğinde bunun yerini alabilir. Üretimde (varsayılan "hepsini kabul et") hiç oluşmaz.
+     */
+    HOP_FILTER,
+
+    /** Çerçeve işlenirken beklenmeyen istisna (review R6): sayılır ve olay üretilir, motor çökmez. */
+    INTERNAL_ERROR,
 }

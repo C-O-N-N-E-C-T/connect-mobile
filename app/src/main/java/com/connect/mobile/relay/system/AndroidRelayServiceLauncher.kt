@@ -13,28 +13,24 @@ import com.connect.mobile.relay.RelayServiceLauncher
 class AndroidRelayServiceLauncher(context: Context, private val runner: RelayRunner) : RelayServiceLauncher {
     private val appContext = context.applicationContext
 
+    private val lifecycle get() = runner.serviceLifecycle
+
     override fun start(): Boolean {
         if (!RelayServiceGate.bluetoothGranted(appContext)) return false
-        runner.want()
-        return try {
+        // Reddedilirse (API 31+ arka plan yasağı, SecurityException) false; çalışan motor durmaz (review R3).
+        return lifecycle.requestStart {
             ContextCompat.startForegroundService(appContext, RelayService.intent(appContext, RelayService.ACTION_START))
-            true
-        } catch (_: IllegalStateException) {
-            // API 31+: arka plandan ön plan servisi başlatma reddedildi (S6-4 Suspended kalır, çökme yok).
-            runner.detach()
-            false
-        } catch (_: SecurityException) {
-            runner.detach()
-            false
         }
     }
 
     override suspend fun stop() {
-        runner.stop()
-        try {
-            appContext.stopService(Intent(appContext, RelayService::class.java))
-        } catch (_: RuntimeException) {
-            // Durdurma sırasında beklenmeyen sistem hatasını yut.
+        // Başlatma beklerken ya da arada yeni başlatma geldiyse stopService çağrılmaz (review R1/R2).
+        lifecycle.requestStop {
+            try {
+                appContext.stopService(Intent(appContext, RelayService::class.java))
+            } catch (_: RuntimeException) {
+                // Durdurma sırasında beklenmeyen sistem hatasını yut.
+            }
         }
     }
 }

@@ -1,9 +1,9 @@
 package com.connect.mobile.relay
 
-import com.connect.mobile.ble.scan.ScanStartThrottle
-import com.connect.mobile.sos.broadcast.BleStatus
-import com.connect.mobile.sos.broadcast.FakeBleAdvertiser
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -21,33 +21,6 @@ import org.junit.Test
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class RelayRunnerTest {
-
-    private class RunnerRig(scope: TestScope, stopCallsBack: Boolean = false) {
-        val clock: () -> Long = { scope.testScheduler.currentTime }
-        val scanner = FakeRelayScanner()
-        val advertiser = FakeBleAdvertiser().apply {
-            now = clock
-            autoStartStatus = BleStatus.SUCCESS
-            this.stopCallsBack = stopCallsBack
-        }
-        val throttle = ScanStartThrottle()
-        var enginesMade = 0
-        val runner = RelayRunner(engineFactory = { listener, nextGeneration ->
-            enginesMade++
-            val config = RelayConfig.DEFAULT
-            RelayEngine(
-                config = config,
-                scanner = scanner,
-                advertiser = advertiser,
-                dedup = RelayDedupCache(config.dedupCapacity, config.dedupExpiryMs),
-                scheduler = RelayScheduler(config, FixedRandom(100)),
-                clock = clock,
-                scanThrottle = throttle,
-                nextGeneration = nextGeneration,
-                listener = listener,
-            )
-        })
-    }
 
     private fun packet(sessionId: Long = 0xA1B2C3D4L) = distinctivePacket(sessionId = sessionId).bytes()
 
@@ -170,5 +143,35 @@ class RelayRunnerTest {
         assertEquals(listOf(rig.advertiser.lastGen), rig.advertiser.stops)
         assertFalse(rig.runner.running.value)
         assertEquals(t0 + RelayRunner.STOP_CONFIRM_MS, currentTime)
+    }
+
+    // --- Review R4 ---
+
+    @Test fun reviewR4_newEngineWaitsForTheCancelledOneAndStopWaitsForBoth() = runTest {
+        val rig = RunnerRig(this, stopCallsBack = true)
+        val manual = ManualDispatcher()
+        val oldScope = CoroutineScope(SupervisorJob() + manual)
+        rig.runner.want()
+        assertTrue(rig.runner.attach(oldScope))
+        manual.drain()
+        assertEquals(1, rig.scanner.starts)
+
+        rig.runner.detach() // eski motor iptal edildi ama finally'si henüz çalışmadı (kuyrukta)
+        assertEquals(0, rig.scanner.stops)
+        rig.runner.want()
+        assertTrue(rig.runner.attach(backgroundScope))
+        runCurrent()
+        assertEquals("yeni motor eskisi bitmeden başladı", 1, rig.scanner.starts)
+
+        val stopping = launch { rig.runner.stop() }
+        runCurrent()
+        assertFalse("stop() bitmemiş eski motoru beklemedi", stopping.isCompleted)
+
+        manual.drain()
+        runCurrent()
+        assertTrue(stopping.isCompleted)
+        assertEquals(1, rig.scanner.stops)
+        assertFalse(rig.runner.running.value)
+        oldScope.cancel()
     }
 }

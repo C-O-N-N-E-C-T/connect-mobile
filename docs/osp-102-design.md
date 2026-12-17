@@ -158,7 +158,7 @@ RelayScheduler.due → BleAdvertiserPort.start(gen) → txWindowMs → stop(gen)
 | M15 | Item 5 "Runs RelayEngine.run() in a service scope; stops engine in onDestroy" | [J103] needs "engine.stop() runs synchronously first … stopService alone is not enough because onDestroy is asynchronous" | `RelayRunner` holds the job (launched in the service scope) and offers `suspend stop()` (§3.6, Q3) |
 | M16 | T-3.3 emits "hop 3 / ttl 2" then "hop 2 / ttl 0" | Dedup runs **before** decide (item 1, F8). If both frames have the same key, the second one is `Duplicate`, not `TTL_EXHAUSTED` | The test uses distinct (sessionId, seq) per frame (§7.2) |
 | M17 | [V6] T-3.3 also holds "bad magic; session 0 → Dropped(PARSE)×2" and [V6] T-3.4 is "two sessions at t=0 → 6 starts, never overlapping, FIFO" | Jira T-3.4 is the PARSE case | Jira numbering kept; the [V6] T-3.4 case is the extra test E8 (§7.2) |
-| M18 | [V6] S6-9: "relay engine (S6-3) calls relayAccepts(header.hop) after parse, before dedup; rejected → Dropped … why=exp_filter (… in DropReason)" | `DropReason` (Kerem) has no `EXP_FILTER`; `ExperimentHooks` does not exist (S6-9 creates it) | The engine takes `relayAccepts: (hop: Int) -> Boolean = { true }`; a rejection is `Dropped(why = null, …)` (§3.2). S6-9 adds `EXP_FILTER` and may replace the null |
+| M18 | [V6] S6-9: "relay engine (S6-3) calls relayAccepts(header.hop) after parse, before dedup; rejected → Dropped … why=exp_filter (… in DropReason)" | `DropReason` (Kerem) has no `EXP_FILTER`; `ExperimentHooks` does not exist (S6-9 creates it) | The engine takes `relayAccepts: (hop: Int) -> Boolean = { true }`; a rejection is `Dropped(why = null, local = HOP_FILTER, …)` (§3.2). S6-9 adds `EXP_FILTER` and may replace it |
 | M19 | AC-S6-3.4 ([V6] and Jira): no engine code path reads manufacturerData indices **≥ 10** or decodes the body | — | The engine never indexes the bytes. Only the parser (0..9) and `rewrite` (index 9) touch them (§4.3); T-3.6 guards the decode side |
 
 ---
@@ -222,11 +222,12 @@ sealed interface RelayEngineEvent {
     data class Duplicate(val key: RelayKey, val hop: Int, val ttl: Int, val rssi: Int) : RelayEngineEvent
     /**
      * rx act=drop. why: PARSE (key/hop/ttl null, reject dolu), TTL_EXHAUSTED/HOP_LIMIT (decide), STALE/QUEUE_FULL
-     * (offer). why == null: relayAccepts(hop) reddetti (S6-9 exp_filter; DropReason'da henüz EXP_FILTER yok).
+     * (offer). why == null ⇔ local dolu: HOP_FILTER (relayAccepts reddetti, S6-9 exp_filter; DropReason'da henüz
+     * EXP_FILTER yok) ya da INTERNAL_ERROR (çerçeve işlenirken beklenmeyen istisna, review R6).
      */
     data class Dropped(
         val why: DropReason?, val key: RelayKey?, val hop: Int?, val ttl: Int?, val rssi: Int,
-        val reject: RejectReason? = null,
+        val reject: RejectReason? = null, val local: LocalDropReason? = null,
     ) : RelayEngineEvent
 
     // --- cycle level ---
@@ -249,7 +250,7 @@ Mapping to [V6] §6.4 (done by S6-4):
 | §6.4 `ev` | Event | Notes |
 |---|---|---|
 | `rx` act=fwd | `Forwarded` | sid = `key.sessionId`, seq, seg = `key.segIdx`, hop, ttl, rssi (received values) |
-| `rx` act=drop | `Dropped` | why: `TTL_EXHAUSTED`→ttl, `HOP_LIMIT`→hop_limit, `STALE`→stale, `QUEUE_FULL`→queue_full, `PARSE`→`parse:<reject>`, null→exp_filter (debug only). `rate` is never produced (F7). S6-4 aggregates parse rejects per 60 s |
+| `rx` act=drop | `Dropped` | why: `TTL_EXHAUSTED`→ttl, `HOP_LIMIT`→hop_limit, `STALE`→stale, `QUEUE_FULL`→queue_full, `PARSE`→`parse:<reject>`, `local = HOP_FILTER`→exp_filter (debug only), `local = INTERNAL_ERROR`→internal_error (new value for S6-4; never expected). `rate` is never produced (F7). S6-4 aggregates parse rejects per 60 s |
 | `dup` | `Duplicate` | S6-4 aggregates per key: n + sorted distinct `hop` values |
 | `cycle` | `CycleStarted` | outgoing hop/ttl. Emitted when the first transmission is taken from the scheduler (the scheduler's definition of a cycle start, `RelayScheduler.kt` KDoc), so a `replaced` always comes before the `cycle` of the new seq |
 | `tx` | `Transmitted` | n = attempt, air = onAir |
@@ -381,7 +382,7 @@ private fun handle(f: Frame): Handled {                    // under lock
     val parsed = RelayHeaderParser.parse(f.companyId, f.data)
     if (parsed is RelayParseResult.Rejected) return Handled(Dropped(PARSE, null, null, null, f.rssi, parsed.reason))
     val h = (parsed as RelayParseResult.Ok).header
-    if (!relayAccepts(h.hop)) return Handled(Dropped(null, h.key, h.hop, h.ttl, f.rssi))   // S6-9 seam, before dedup
+    if (!relayAccepts(h.hop)) return Handled(Dropped(null, h.key, h.hop, h.ttl, f.rssi, local = HOP_FILTER))  // S6-9 seam
     val now = clock()
     if (!dedup.firstSeen(h.key, now)) return Handled(Duplicate(h.key, h.hop, h.ttl, f.rssi))
     return when (val d = RelayRules.decide(h, config)) {
@@ -741,7 +742,7 @@ val relayServiceLauncher: RelayServiceLauncher by lazy { AndroidRelayServiceLaun
 | Extra E7 | `RelayEngineTest` | Scanner `start` returns false 3 times → `ScannerFailed(-1)` fatal on the third; backoff 5/10/20 s |
 | Extra E8 ([V6] T-3.4) | `RelayEngineTest` | Two sessions arrive at t = 0 → 6 starts after advancing; every start is after the previous stop (never overlapping); FIFO: the first session's attempt 1 precedes the second's |
 | Extra E9 (§6.4 events) | `RelayEngineTest` | One forwarded instance → `CycleStarted` once with the outgoing hop/ttl (1/4); 3 `Transmitted` with attempt 1..3 and `onAir = true`; a replaced pending seq → `Replaced(sid, seg, old, new)` and the `CycleStarted` carries the new seq; rx events carry `rssi`. No event class has a `ByteArray` field (checked with Java reflection over the sealed subclasses) |
-| Extra E10 (S6-9 seam) | `RelayEngineTest` | `relayAccepts = { it == 1 }`; frames hop 0, 1, 2 of different instances → only hop 1 is `Forwarded`; hop 0 and 2 → `Dropped(why = null, hop = …)`; a filtered instance is not recorded in dedup (the same key at hop 1 later still forwards). Default accepts all |
+| Extra E10 (S6-9 seam) | `RelayEngineTest` | `relayAccepts = { it == 1 }`; frames hop 0, 1, 2 of different instances → only hop 1 is `Forwarded`; hop 0 and 2 → `Dropped(why = null, local = HOP_FILTER, hop = …)`; a filtered instance is not recorded in dedup (the same key at hop 1 later still forwards). Default accepts all |
 | Runner R1–R7 | `relay/RelayRunnerTest` | R1 `attach` without `want` → false, no engine made. R2 `want`+`attach` → `running == true`. R3 `stop()` returns only after `advertiser.stop(gen)` and `scanner.stop()` were recorded (the K4 precondition for S6-4). R4 with `stopCallsBack = true` → `stop()` returns at once; without → it returns after 2 000 ms virtual. R5 two consecutive runs → gens strictly increasing across runs. R6 engine events reach `RelayRunner.events`. R7 `stop()` after `detach()` still joins and waits |
 | System helpers | `relay/system/RelayServiceGateTest`, `relay/system/RelayEventLogLineTest` | Required permissions per SDK (31+ BT runtime, ≤ 30 fine location); one header-only log line per event type |
 
@@ -826,6 +827,7 @@ Each checkpoint ends green on its verification command before the next starts. C
 | R11 | The debug trigger bypasses consent and battery rules | Debug builds only | Low | Only adb (DUMP) can send it; never in release (checked at 102.4); the T-3.14 procedure gives consent first. No consent check in the receiver (§7.4) |
 | R12 | `TX_POWER_HIGH_DBM` renamed or changed in OSP-88 code | Low | Low | Test E6 fails loudly |
 | R13 | The `ManifestComponentsTest` "only MainActivity exported" rule vs. a debug exported receiver | — | — | The test reads `src/main` only (F48); the receiver lives in `src/debug` and is permission-guarded (Q5) |
+| R14 | Review R7: a scan start that returns false (BT off, no adapter) still uses one slot of the shared 5-per-30-s throttle, because `tryAcquire` runs before `scanner.start` | Medium (BT toggles) | Low: the failure backoff (5, 10, 20 s…) spaces the attempts, so at most a few slots are used; the rescuer and relay never scan at the same time (K3) | Documented only (user decision 2026-12-17); same order as `RescuerScanController` |
 
 ---
 
@@ -854,4 +856,21 @@ Recorded 2026-12-15 by the story owner (Eren) unless noted. Q2 (OSP-107 strategy
 | Q12 | (a) No wake lock in S6-3; screen-off behaviour is measured in T-3.14 | §7.4, R5 |
 | Q13 | §5.4 rows 1–3 approved; row 4 (AppContainer) approved as new lines only | §5.4 |
 | Q14 | (a) Extra constructor parameters: `scanThrottle`, `scanRestart`, `nextGeneration` (and the S6-9 seam `relayAccepts`) | §3.1 |
-| D-V6 | Sprint 6 document v6 is the current plan document. Jira text wins where they differ; v6 extras are added: (a) AC-3.4 = no engine path reads indices **≥ 10** or decodes the body (M19); (b) v6 T-3.4 "two sessions at t = 0 → 6 non-overlapping starts, FIFO" becomes extra test E8 (Jira T-3.4 stays the PARSE case, M17); (c) T-3.11 asserts processed ≤ 10 000 and bounded memory (channel 256, DROP_OLDEST); (d) events carry the §6.4 `rx`/`dup`/`cycle`/`tx`/`replaced` data, never payload bytes 8–17 (§3.2); (e) S6-9 seam `relayAccepts(hop)` after parse, before dedup, default accept-all; a rejection is `Dropped(why = null)` because `DropReason` has no `EXP_FILTER` yet (S6-9 owns `ExperimentHooks` and that enum value; Kerem's `RelayRules.kt` is not edited) (M18); (f) T-3.14 runs later with the teammates (§7.4) | §3.1, §3.2, §4.3, §7 |
+| D-V6 | Sprint 6 document v6 is the current plan document. Jira text wins where they differ; v6 extras are added: (a) AC-3.4 = no engine path reads indices **≥ 10** or decodes the body (M19); (b) v6 T-3.4 "two sessions at t = 0 → 6 non-overlapping starts, FIFO" becomes extra test E8 (Jira T-3.4 stays the PARSE case, M17); (c) T-3.11 asserts processed ≤ 10 000 and bounded memory (channel 256, DROP_OLDEST); (d) events carry the §6.4 `rx`/`dup`/`cycle`/`tx`/`replaced` data, never payload bytes 8–17 (§3.2); (e) S6-9 seam `relayAccepts(hop)` after parse, before dedup, default accept-all; a rejection is `Dropped(why = null, local = HOP_FILTER)` because `DropReason` has no `EXP_FILTER` yet (S6-9 owns `ExperimentHooks` and that enum value; Kerem's `RelayRules.kt` is not edited) (M18); (f) T-3.14 runs later with the teammates (§7.4) | §3.1, §3.2, §4.3, §7 |
+
+---
+
+## 12. Independent review (2026-12-17): findings and fixes
+The user approved fixing R1–R6; R7 is documented only (§9 R14). Every fix has a JVM test that fails without it
+(checked by temporarily reverting each fix).
+
+| ID | Finding | Fix | Test (fails without the fix) |
+|---|---|---|---|
+| R1 (major) | `launcher.stop()` always called `stopService`, also right after `startForegroundService` before the service reached `startForeground` → Android crashes the app (same as OSP-87 L2) | New pure `relay/RelayServiceLifecycle` (owned by `RelayRunner.serviceLifecycle`, so no AppContainer line). It counts pending starts (`requestStart` +1, START `onStartCommand` −1). `requestStop` calls `stopService` only when nothing is pending; the service then calls `startForeground`, sees "not wanted" and stops itself | `RelayServiceLifecycleTest.reviewR1_stopWhileStartIsPendingDoesNotCallStopService` |
+| R2 (major) | `RelayService.onDestroy` called `runner.detach()` (wanted = false). After stop + immediate start, the old instance's late `onDestroy` erased the new start; a start during the 2 s stop wait was killed by the trailing `stopService` (same as OSP-87 N9) | `onDestroy` only cancels its own scope (its own engine job) and clears its own instance id. Only `requestStop`, ACTION_STOP and the permission / `startForeground` failure paths clear "wanted". `requestStop` calls `stopService` only if no new start arrived (`!wanted`) — decision and Android call under one lock. The service stops with `stopSelf(startId)`, so a newer queued START keeps it | `reviewR2_lateOnDestroyOfTheOldInstanceDoesNotCancelANewStart`, `reviewR2_startDuringTheStopConfirmWaitKeepsTheService` |
+| R3 (minor) | A refused repeat start (`IllegalStateException` / `SecurityException`) called `runner.detach()` and cancelled a running engine | `requestStart` undoes only its own `want()` (`RelayRunner.withdrawWant()`, no cancel) and only if nothing was wanted before | `reviewR3_refusedRepeatStartNeverCancelsARunningEngine`, `reviewR3_refusedFirstStartWithdrawsOnlyItsOwnWant` |
+| R4 (minor) | `attach` treated a cancelling-but-unfinished job as gone, so two engines could overlap, and `stop()` joined only the newest job | `RelayRunner` keeps every run not yet awaited. A new engine first joins the unfinished old jobs; `stop()` cancels and joins all of them, then waits ≤ 2 s in total for their live sets | `RelayRunnerTest.reviewR4_newEngineWaitsForTheCancelledOneAndStopWaitsForBoth` (old job finishes on a manually drained dispatcher) |
+| R5 (nit) | `onStartCommand` called `startForeground` before checking "wanted" → notification flash on a sticky restart | `onStartCommand` decision table: null intent (sticky) and not wanted → stop **without** `startForeground` (no FGS contract for a restart); START (came from `startForegroundService`) and not wanted → `startForeground` **then** stop (the contract requires it; this is the R1 path); ACTION_STOP → stop without it; no BT permission → `startForeground` then stop only for START below API 34, otherwise stop without it (OSP-87 L2) | `reviewR5_foregroundOnlyWhenTheStartContractRequiresIt` |
+| R6 (nit) | A frame whose handling threw was counted as processed but produced no rx event | The catch emits `Dropped(why = null, local = INTERNAL_ERROR, rssi)`; the new `LocalDropReason` enum (ours) also carries `HOP_FILTER` | `RelayEngineTest.reviewR6_frameWhoseHandlingThrowsStillGivesExactlyOneRxEvent` |
+| R7 (doc) | Throttle slot used by a failed scan start | Documented (§9 R14) | — |
+

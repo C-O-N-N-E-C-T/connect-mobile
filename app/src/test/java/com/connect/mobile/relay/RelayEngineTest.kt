@@ -413,8 +413,8 @@ class RelayEngineTest {
         assertEquals(listOf(2L), rig.of<Forwarded>().map { it.key.sessionId })
         assertEquals(
             listOf(
-                Dropped(null, RelayKey(1L, 0x1234, 0), 0, 5, -60),
-                Dropped(null, RelayKey(3L, 0x1234, 0), 2, 3, -60),
+                Dropped(null, RelayKey(1L, 0x1234, 0), 0, 5, -60, local = LocalDropReason.HOP_FILTER),
+                Dropped(null, RelayKey(3L, 0x1234, 0), 2, 3, -60, local = LocalDropReason.HOP_FILTER),
             ),
             rig.of<Dropped>(),
         )
@@ -424,5 +424,26 @@ class RelayEngineTest {
         runCurrent()
         assertEquals(listOf(2L, 1L), rig.of<Forwarded>().map { it.key.sessionId })
         assertTrue(rig.of<Duplicate>().isEmpty())
+    }
+
+    // --- Review bulguları (OSP-102 bağımsız inceleme) ---
+
+    @Test fun reviewR6_frameWhoseHandlingThrowsStillGivesExactlyOneRxEvent() = runTest {
+        var calls = 0
+        val rig = EngineRig(this, relayAccepts = { calls++; if (calls == 1) error("kanca bozuk") else true })
+        val job = started(rig)
+
+        rig.scanner.emit(packet(sessionId = 1L), rssi = -66)
+        rig.scanner.emit(packet(sessionId = 2L))
+        advance(20_000)
+
+        assertEquals(2L, rig.engine.processedFrames)
+        assertEquals(
+            listOf(Dropped(null, null, null, null, -66, local = LocalDropReason.INTERNAL_ERROR)),
+            rig.of<Dropped>(),
+        )
+        assertEquals(listOf(2L), rig.of<Forwarded>().map { it.key.sessionId })
+        assertEquals(rig.engine.processedFrames, (rig.of<Forwarded>().size + rig.of<Duplicate>().size + rig.of<Dropped>().size).toLong())
+        assertTrue(job.isActive)
     }
 }
