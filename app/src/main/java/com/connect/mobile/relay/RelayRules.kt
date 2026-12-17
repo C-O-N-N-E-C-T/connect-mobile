@@ -13,8 +13,9 @@ sealed interface RelayDecision {
 /**
  * Düşürme nedenleri; relay_log.jsonl "rx" olayındaki why alanına eşlenir (§6.4).
  * Bu story yalnızca TTL_EXHAUSTED ve HOP_LIMIT üretir; RATE/STALE/QUEUE_FULL S6-2, PARSE ayrıştırıcı reddi
- * içindir (Jira v2 S6-1 listesiyle birebir). Debug deney süzgecinin nedeni (exp_filter) bu üretim enum'unda
- * bilerek YOK: S6-9 onu kendi debug-only kodunda ekler, release'e deney nedeni sızmaz.
+ * içindir (Jira v2 S6-1 listesiyle birebir). EXP_FILTER'ı OSP-108 (S6-9) ekledi: Jira S6-9 "exp_filter is in the
+ * §6.4 rx why list and in DropReason; emitted in debug builds only". Değer enum'da durur ama yalnızca debug deney
+ * süzgeci (ExperimentHooks.relayAccepts) üretir; release'in geçirgen kancası hiçbir hop'u reddetmez.
  */
 enum class DropReason {
     /** TTL 0: iletme hakkı bitti. */
@@ -34,6 +35,9 @@ enum class DropReason {
 
     /** Başlık ayrıştırılamadı (RejectReason ile birlikte loglanır). */
     PARSE,
+
+    /** OSP-108 (S6-9): debug deney hop süzgeci reddetti (log: exp_filter). Yalnızca debug derlemesinde oluşur. */
+    EXP_FILTER,
 }
 
 /**

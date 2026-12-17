@@ -413,8 +413,9 @@ class RelayEngineTest {
         assertEquals(listOf(2L), rig.of<Forwarded>().map { it.key.sessionId })
         assertEquals(
             listOf(
-                Dropped(null, RelayKey(1L, 0x1234, 0), 0, 5, -60, local = LocalDropReason.HOP_FILTER),
-                Dropped(null, RelayKey(3L, 0x1234, 0), 2, 3, -60, local = LocalDropReason.HOP_FILTER),
+                // OSP-108 (S6-9): deney süzgecinin nedeni artık DropReason.EXP_FILTER.
+                Dropped(DropReason.EXP_FILTER, RelayKey(1L, 0x1234, 0), 0, 5, -60),
+                Dropped(DropReason.EXP_FILTER, RelayKey(3L, 0x1234, 0), 2, 3, -60),
             ),
             rig.of<Dropped>(),
         )
@@ -424,6 +425,25 @@ class RelayEngineTest {
         runCurrent()
         assertEquals(listOf(2L, 1L), rig.of<Forwarded>().map { it.key.sessionId })
         assertTrue(rig.of<Duplicate>().isEmpty())
+    }
+
+    /**
+     * OSP-108 T-9.5 (aktarıcı yarısı, AC-S6-9.3): relayAcceptHop [1]; hop 0, 1, 2 çerçeveleri → yalnızca hop 1
+     * iletilir (3 yayın), diğerleri Dropped(EXP_FILTER) ve hiç yayın üretmez.
+     */
+    @Test fun t9_5_relayHopFilterForwardsOnlyTheConfiguredHop() = runTest {
+        val accepted = setOf(1)
+        val rig = EngineRig(this, relayAccepts = { it in accepted })
+        started(rig)
+
+        for (hop in 0..2) rig.scanner.emit(packet(ttl = 5 - hop, hop = hop, sessionId = 10L + hop))
+        advance(20_000)
+
+        assertEquals(listOf(11L), rig.of<Forwarded>().map { it.key.sessionId })
+        assertEquals(listOf(DropReason.EXP_FILTER, DropReason.EXP_FILTER), rig.of<Dropped>().map { it.why })
+        assertEquals(listOf(0, 2), rig.of<Dropped>().map { it.hop })
+        assertEquals(3, rig.advertiser.starts.size)
+        assertTrue(rig.advertiser.starts.all { sessionOf(it.data) == 11L })
     }
 
     // --- Review bulguları (OSP-102 bağımsız inceleme) ---
