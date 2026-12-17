@@ -750,8 +750,10 @@ val relayServiceLauncher: RelayServiceLauncher by lazy { AndroidRelayServiceLaun
   - Grant `BLUETOOTH_CONNECT/SCAN/ADVERTISE` and `POST_NOTIFICATIONS` with
     `InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(...)` (no `androidx.test:rules`
     needed, F49).
-  - Launch `MainActivity` first (`ActivityScenario`, from `androidx.test:core`, which comes in through ext-junit,
-    UNVERIFIED), so the FGS start is a foreground start.
+  - Launch `MainActivity` first (`ActivityScenario`, from `androidx.test:core`, which comes in through ext-junit;
+    it compiles), so the FGS start is a foreground start.
+- **Command** (one connected device): `timeout 1500 ./gradlew connectedDebugAndroidTest
+  -Pandroid.testInstrumentationRunnerArguments.class=com.connect.mobile.relay.system.RelayServiceTest`.
 - **Steps.**
   1. `container.relayServiceLauncher.start()` → poll `NotificationManager.activeNotifications` (≤ 5 s) for id 9103
      with `channelId == "relay_service"`.
@@ -761,7 +763,17 @@ val relayServiceLauncher: RelayServiceLauncher by lazy { AndroidRelayServiceLaun
   checks only the notification and lifecycle ([J102] T-3.13).
 - **Evidence.** A screenshot of the shade with the 9103 notification goes in the PR.
 
-### 7.4 T-3.14 manual, 3 phones (procedure in a new `docs/osp-102-phone-test.md`)
+### 7.4 T-3.14 manual, 3 phones (procedure in `docs/osp-102-phone-test.md`)
+**Debug trigger (102.4, debug builds only).** The receiver needs the sender to hold `android.permission.DUMP`,
+which adb shell has and other apps do not. Keep the app in the foreground when starting (Android 12+ may refuse a
+background FGS start; the result is then `data="started=false"`):
+```
+adb shell am broadcast -a com.connect.mobile.debug.RELAY_START -n com.connect.mobile/.relay.debug.RelayDebugReceiver
+adb shell am broadcast -a com.connect.mobile.debug.RELAY_STOP -n com.connect.mobile/.relay.debug.RelayDebugReceiver
+adb logcat -s CONNECT | grep "relay "
+```
+The receiver does **not** check consent: the consent store is a private `AppContainer` field (Cansu's line) and a
+second DataStore on the same file is not allowed. The tester gives consent on the relay screen first (step 2).
 **Scheduling.** The story owner has one phone (Samsung S24+). T-3.14 runs later, when the owner meets the
 teammates (possibly inside the S6-6 four-phone session). Until then 102.4 is verified with T-3.13 on one device, and
 the PR states that T-3.14 evidence follows.
@@ -793,7 +805,7 @@ Each checkpoint ends green on its verification command before the next starts. C
 | 102.1 | `RelayEngineEvent.kt`, `RelayEngine.kt` (frame path incl. `relayAccepts` seam, advertise loop, scan loop through the shared throttle + restart policy, cancellation). `FakeBleAdvertiser` extension. `RelayEngineTestDoubles.kt`. `RelayEngineTest` T-3.1–3.4, 3.5 (i, ii), 3.7–3.11, E1–E10. `RelayPurityTest` allowlist (approved lines) | new relay files (Eren); `BroadcastTestDoubles.kt` (Eren); `RelayPurityTest.kt` (Kerem, approved) | `timeout 1500 ./gradlew testDebugUnitTest --tests 'com.connect.mobile.relay.*' --tests 'com.connect.mobile.sos.broadcast.*'`, then `timeout 1500 ./gradlew testDebugUnitTest lintDebug` |
 | 102.2 | `RelayRunner.kt`, `RelayServiceLauncher.kt`, `RelayRunnerTest` R1–R7. T-3.6 test in `RelayPurityTest` | new (Eren); `RelayPurityTest.kt` (Kerem, approved) | `timeout 1500 ./gradlew testDebugUnitTest lintDebug` |
 | 102.3 | `relay/system/`: `RelayService`, `RelayNotifications`, `RelayServiceGate` (+ test), `AndroidRelayServiceLauncher`, `RelayEventLogLine` (+ test), `RelayScanModes` + `RelayScanModesTest`. `RelayScanFilterContractTest` (T-3.5 iii, iv). Manifest entry. `ManifestComponentsTest` line. AppContainer new lines (existing `bleScanThrottle`, own scanner per run, D2). KDoc fix `AndroidBleAdvertiser.kt:42` | new (Eren); manifest/test/AppContainer (approved lines) | `timeout 1500 ./gradlew testDebugUnitTest lintDebug assembleDebug` |
-| 102.4 | Debug trigger per Q5 (a): `src/debug/AndroidManifest.xml` + `src/debug/.../relay/debug/RelayDebugReceiver.kt`, no-op stub in `src/release`. androidTest `RelayServiceTest` (T-3.13) | new (Eren) | `timeout 1500 ./gradlew assembleDebug assembleRelease lintDebug` (release must not contain the receiver: `aapt2 dump xmltree` or `apkanalyzer manifest print` shows no `RelayDebugReceiver`). Then `timeout 1500 ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.connect.mobile.relay.system.RelayServiceTest` on the S24+. Screenshot |
+| 102.4 | Debug trigger per Q5 (a): `src/debug/AndroidManifest.xml` + `src/debug/.../relay/debug/RelayDebugReceiver.kt`. No release stub: nothing in `src/main` references the receiver, so a stub would only put a class of that name into the release APK. androidTest `RelayServiceTest` (T-3.13) | new (Eren) | `timeout 1500 ./gradlew assembleDebug assembleRelease lintDebug` (release must not contain the receiver: `aapt2 dump xmltree` or `apkanalyzer manifest print` shows no `RelayDebugReceiver`). Then `timeout 1500 ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.connect.mobile.relay.system.RelayServiceTest` on the S24+. Screenshot |
 | 102.5 | Independent review; fixes; PR (T-3.13 screenshot in PR). T-3.14 three-phone session when the teammates meet (§7.4), then `docs/osp-102-phone-test.md` with evidence attached to Jira | docs (Eren) | Full `timeout 1500 ./gradlew testDebugUnitTest lintDebug assembleDebug` on the final head |
 
 ---
@@ -811,7 +823,7 @@ Each checkpoint ends green on its verification command before the next starts. C
 | R8 | Dense scene: the 256-frame channel drops the oldest frames | Low | Low: the victim repeats every 100–1 000 ms; drops are counted (`received − processed`) | By design ([J102] item 1) |
 | R9 | Own advertisements echoed back to own scanner | Low (Android usually does not deliver own adverts, UNVERIFIED) | None: dedup makes them `Duplicate`; hop limit bounds them | [J102] item 8 |
 | R10 | Throttle starvation: frequent BT toggles plus the relay's retries use up 5 starts/30 s, and the rescuer start is delayed after a mode switch | Low (K3: never concurrent) | Low | Shared throttle (AC-S6-8.4); retry backoff ≥ 5 s |
-| R11 | The debug trigger bypasses consent and battery rules | Debug builds only | Low | Receiver checks `hasConsent` before starting; never in release (checked at 102.4) |
+| R11 | The debug trigger bypasses consent and battery rules | Debug builds only | Low | Only adb (DUMP) can send it; never in release (checked at 102.4); the T-3.14 procedure gives consent first. No consent check in the receiver (§7.4) |
 | R12 | `TX_POWER_HIGH_DBM` renamed or changed in OSP-88 code | Low | Low | Test E6 fails loudly |
 | R13 | The `ManifestComponentsTest` "only MainActivity exported" rule vs. a debug exported receiver | — | — | The test reads `src/main` only (F48); the receiver lives in `src/debug` and is permission-guarded (Q5) |
 
@@ -832,7 +844,7 @@ Recorded 2026-12-15 by the story owner (Eren) unless noted. Q2 (OSP-107 strategy
 | D2 | (2026-12-17) The relay creates its **own** `ble.scan.system.AndroidBleScanner` for each engine run, with the relay's scan mode (`RelayScanMode` → `ScanSettings.SCAN_MODE_*`), never the rescuer's instance. `AppContainer.bleScanThrottle` stays the single shared throttle and is passed to the relay. Why: `AndroidBleScanner` keeps one active scan per instance, and its `start()`/`stop()` stop whatever that instance is running. With a shared instance a late rescuer `stop()` would silently kill the relay's scan (no `onError`, so the relay stays deaf until the 20-min restart). The scan mode is also fixed per instance, so `config.scanMode` (and S6-9's `relayConfig` override) could not apply | §5.1, §6.4, §6.5 |
 | Q3 | (c) Awaitable stop: `RelayRunner.stop()` = `cancelAndJoin` + wait ≤ 2 s for `onStopped` of the live set(s); `RelayServiceLauncher.stop()` is `suspend` | §3.3, §3.6 |
 | Q4 | (a) No `RelayLog` in S6-3; events only. Events carry every [V6] §6.4 field (D-V6 d) | §3.2, §3.5 |
-| Q5 | (a) Debug-only adb broadcast receiver in `src/debug` (+ no-op release stub); no teammate UI file | §8 102.4 |
+| Q5 | (a) Debug-only adb broadcast receiver in `src/debug`; no teammate UI file. No release stub is needed (nothing references it) | §7.4, §8 102.4 |
 | Q6 | (a) T-3.5 split: engine throttle assertions + scan-mode mapping test + static filter contract test | §7.2 |
 | Q7 | (a) No `onStarted` within the window = `BleFailure.Watchdog`, counts as a failure | §4.5 |
 | Q8 | (a) `ScannerFailed(code, fatal)`; `start() == false` and `onScanFailed` both count; fatal at 3 consecutive | §4.6 |
