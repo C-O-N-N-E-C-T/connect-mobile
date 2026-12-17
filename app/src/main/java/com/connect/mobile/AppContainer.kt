@@ -46,6 +46,16 @@ import com.connect.mobile.relay.FakeRelayController
 import com.connect.mobile.relay.RelayConsentStore
 import com.connect.mobile.relay.RelayController
 import com.connect.mobile.relay.system.DataStoreRelayConsentStore
+import com.connect.mobile.relay.RelayConfig
+import com.connect.mobile.relay.RelayDedupCache
+import com.connect.mobile.relay.RelayEngine
+import com.connect.mobile.relay.RelayRunner
+import com.connect.mobile.relay.RelayScheduler
+import com.connect.mobile.relay.RelayServiceLauncher
+import com.connect.mobile.relay.system.AndroidRelayServiceLauncher
+import com.connect.mobile.relay.system.toAndroidScanMode
+import com.connect.mobile.sos.broadcast.system.AndroidBleAdvertiser
+import kotlin.random.Random
 import com.connect.mobile.readiness.StandbyReadiness
 import com.connect.mobile.readiness.system.AndroidReadinessProbe
 import com.connect.mobile.ble.scan.ScanStartThrottle
@@ -177,6 +187,29 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         battery = AndroidBatteryReader(appContext),
         probe = readinessProbe,
     )
+
+    // OSP-102 (S6-3): aktarıcı motoru ve servis başlatıcısı. Yayıncı süreç boyunca tek AKTARICI örneğidir (kurbanın
+    // StandbyModule örneğinden ayrı kuşak tablosu); tarayıcı her çalıştırmada yeni ve aktarıcının tarama moduyla
+    // kurulur, kurtarıcının örneği paylaşılmaz (D2). Tarama başlatma sınırlayıcısı uygulama genelindeki
+    // bleScanThrottle'dır (S6-8). Üretimde S6-3'te kimse başlatmaz; S6-4 relayController'ı buna bağlar.
+    private val relayConfig = RelayConfig.DEFAULT
+    private val relayAdvertiser: AndroidBleAdvertiser by lazy { AndroidBleAdvertiser(appContext, log) }
+    val relayRunner: RelayRunner by lazy {
+        RelayRunner(engineFactory = { listener, nextGeneration ->
+            RelayEngine(
+                config = relayConfig,
+                scanner = AndroidBleScanner(appContext, log, relayConfig.scanMode.toAndroidScanMode()),
+                advertiser = relayAdvertiser,
+                dedup = RelayDedupCache(relayConfig.dedupCapacity, relayConfig.dedupExpiryMs),
+                scheduler = RelayScheduler(relayConfig, Random.Default),
+                clock = monotonicClock::elapsedRealtimeMillis, // kurtarıcının sınırlayıcı çağrılarıyla aynı taban
+                scanThrottle = bleScanThrottle,
+                nextGeneration = nextGeneration,
+                listener = listener,
+            )
+        })
+    }
+    val relayServiceLauncher: RelayServiceLauncher by lazy { AndroidRelayServiceLauncher(appContext, relayRunner) }
 
     private val autoRefreshController = AutoRefreshController(networkMonitor.isOnline, isForeground)
         .also { it.start(appScope) }

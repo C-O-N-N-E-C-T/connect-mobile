@@ -113,6 +113,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- OSP-102 (S6-3, K10): aktarıcı (relay) ön plan servisi. Sahibi: Eren. -->
+        <service
+            android:name=".relay.system.RelayService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <!-- OSP-84 (K7): beyaz listeli deprem bildirimi dinleyicisi. Sahibi: #5 (Ömer Faruk). Yalnızca sistem
              bağlanabilir (BIND_NOTIFICATION_LISTENER_SERVICE) ve kullanıcı ayarlardan erişim vermelidir. -->
         <service

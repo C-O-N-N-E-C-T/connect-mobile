@@ -70,7 +70,7 @@ class ManifestComponentsTest {
     }
 
     @Test fun foregroundServicesArePrivateConnectedDeviceServices() {
-        for (name in listOf(".sos.service.VictimSosService", ".rescuer.scan.RescuerScanService")) {
+        for (name in listOf(".sos.service.VictimSosService", ".rescuer.scan.RescuerScanService", ".relay.system.RelayService")) {
             val s = component("service", name)
             assertEquals(name, "false", s.attr("exported"))
             assertEquals(name, "connectedDevice", s.attr("foregroundServiceType"))

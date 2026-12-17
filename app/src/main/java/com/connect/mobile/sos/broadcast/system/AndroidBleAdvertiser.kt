@@ -39,7 +39,7 @@ class AndroidBleAdvertiser(context: Context, private val log: AppLogger) : BleAd
     private val appContext = context.applicationContext
     private val sets = GenerationTable<SetCallback>()
 
-    /** R13: ilk start'ta kurulur ve süreç boyunca yaşar (tek örnek, StandbyModule). */
+    /** R13: ilk start'ta kurulur ve süreç boyunca yaşar (örnek başına; kurban StandbyModule'deki, aktarıcı AppContainer'daki ayrı örneği kullanır). */
     private val callbackHandler: Handler by lazy {
         Handler(HandlerThread(CALLBACK_THREAD).apply { start() }.looper)
     }

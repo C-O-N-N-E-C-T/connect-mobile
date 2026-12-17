@@ -5,9 +5,8 @@ Jira: OSP-102 (Sprint 6 story S6-3, FR-RL-03/04/05/06, epic OSP-98 "E4: Multi-Ho
 Blocks S6-4 (OSP-103), S6-9 (OSP-108), S6-6.
 Base: main 8e1a413 (= OSP-100 + OSP-101 + OSP-104 + OSP-106 + OSP-107 merged). Work branch: `OSP-102`.
 
-**Status.** Approved by the story owner on 2026-12-15 except one open point (D2, the scanner instance for 102.3,
-§6.5). The decisions are in §11. Every teammate-owned file the design touches is in §5.4, with the exact change.
-Checkpoints 102.1–102.2 (pure code) may proceed; 102.3 waits for D2.
+**Status.** Approved by the story owner (2026-12-15; D2 on 2026-12-17). The decisions are in §11. Every
+teammate-owned file the design touches is in §5.4, with the exact change. 102.1–102.3 are implemented.
 
 **Source tags**
 - **[J102]**: the OSP-102 Jira description (source of truth). "item n" = Implementation details n.
@@ -328,6 +327,7 @@ internal object RelayServiceGate { fun bluetoothGranted(context: Context): Boole
 class RelayNotifications(context: Context) { fun ensureChannel(); fun foreground(): Notification;
     companion object { const val CHANNEL_ID = "relay_service"; const val NOTIFICATION_ID = 9103 } }
 internal fun RelayScanMode.toAndroidScanMode(): Int      // LOW_POWER→0, BALANCED→1, LOW_LATENCY→2 (F41)
+internal fun RelayEngineEvent.logLine(): String          // header-only logcat line until S6-4 (§3.5)
 ```
 
 ---
@@ -547,9 +547,9 @@ while (true) {
   Ömer's rescuer or `ble/scan` code is touched.**
 - `BleScannerPort.start(onFrame(companyId, manufacturerData, rssi), onError(code)): Boolean` has no filter or mode
   parameter, so T-3.5 stays split (Q6 (a), §7.2).
-- Open point **D2** (for 102.3 only): whether the relay builds its own `AndroidBleScanner` instance (with
-  `scanMode = relayConfig.scanMode.toAndroidScanMode()`) or shares the rescuer's instance. It does not affect
-  102.1–102.2, which use only the port.
+- **D2 (decided):** the relay builds its **own** `AndroidBleScanner(appContext, log,
+  relayConfig.scanMode.toAndroidScanMode())`, a fresh one per engine run (inside the `RelayRunner` engine factory),
+  never the rescuer's instance (§6.5, §11 D2).
 
 ### 5.4 Teammate-owned files this design touches (each needs explicit per-line approval)
 | # | File | Owner (git log/blame) | Exact change |
@@ -661,19 +661,19 @@ override suspend fun stop() {
 ### 6.4 Scan mode mapping
 - `relay/system/RelayScanModes.kt`: `RelayScanMode.toAndroidScanMode()` maps to `ScanSettings.SCAN_MODE_LOW_POWER /
   BALANCED / LOW_LATENCY` (0/1/2, F41). It has a JVM test (inlined constants, as in `BleStatusMappingTest`).
-- It is passed as `AndroidBleScanner(scanMode = …)` (S6-8 parameter, F34) if the relay gets its own scanner
-  instance (D2, open).
+- It is passed as `AndroidBleScanner(scanMode = …)` (S6-8 parameter, F34) to the relay's own scanner (D2).
 
-### 6.5 AppContainer wiring (new lines after line 178)
+### 6.5 AppContainer wiring (new lines after line 178, plus new import lines)
 ```kotlin
-// OSP-102 (S6-3): aktarıcı motoru ve servis başlatıcısı (tarama sınırlayıcısı: S6-8'in bleScanThrottle'ı).
+// OSP-102 (S6-3): … (Turkish comment in code)
 private val relayConfig = RelayConfig.DEFAULT
+private val relayAdvertiser: AndroidBleAdvertiser by lazy { AndroidBleAdvertiser(appContext, log) }  // §6.3
 val relayRunner: RelayRunner by lazy {
-    val advertiser = AndroidBleAdvertiser(appContext, log)   // second instance: own generation table (§6.3)
-    val scanner = AndroidBleScanner(appContext, log, relayConfig.scanMode.toAndroidScanMode())   // D2 (open)
-    RelayRunner { listener, nextGeneration ->
+    RelayRunner(engineFactory = { listener, nextGeneration ->
         RelayEngine(
-            config = relayConfig, scanner = scanner, advertiser = advertiser,
+            config = relayConfig,
+            scanner = AndroidBleScanner(appContext, log, relayConfig.scanMode.toAndroidScanMode()),  // D2: own, per run
+            advertiser = relayAdvertiser,
             dedup = RelayDedupCache(relayConfig.dedupCapacity, relayConfig.dedupExpiryMs),
             scheduler = RelayScheduler(relayConfig, Random.Default),
             clock = monotonicClock::elapsedRealtimeMillis,   // same base as the rescuer's throttle calls (§4.2)
@@ -681,10 +681,12 @@ val relayRunner: RelayRunner by lazy {
             nextGeneration = nextGeneration,
             listener = listener,
         )
-    }
+    })
 }
 val relayServiceLauncher: RelayServiceLauncher by lazy { AndroidRelayServiceLauncher(appContext, relayRunner) }
 ```
+- The advertiser is one relay instance for the process (generations are process-wide, §3.6). The scanner is new
+  per run: it holds no state worth keeping, and a fresh instance cannot carry a stale callback from an old run.
 - `bleScanThrottle` is declared later in the class (line 305). `relayRunner` is `lazy`, so it is read only after
   construction; no existing line moves.
 - `relayController` stays `FakeRelayController` (S6-4 replaces it and injects `relayServiceLauncher` +
@@ -740,7 +742,8 @@ val relayServiceLauncher: RelayServiceLauncher by lazy { AndroidRelayServiceLaun
 | Extra E8 ([V6] T-3.4) | `RelayEngineTest` | Two sessions arrive at t = 0 → 6 starts after advancing; every start is after the previous stop (never overlapping); FIFO: the first session's attempt 1 precedes the second's |
 | Extra E9 (§6.4 events) | `RelayEngineTest` | One forwarded instance → `CycleStarted` once with the outgoing hop/ttl (1/4); 3 `Transmitted` with attempt 1..3 and `onAir = true`; a replaced pending seq → `Replaced(sid, seg, old, new)` and the `CycleStarted` carries the new seq; rx events carry `rssi`. No event class has a `ByteArray` field (checked with Java reflection over the sealed subclasses) |
 | Extra E10 (S6-9 seam) | `RelayEngineTest` | `relayAccepts = { it == 1 }`; frames hop 0, 1, 2 of different instances → only hop 1 is `Forwarded`; hop 0 and 2 → `Dropped(why = null, hop = …)`; a filtered instance is not recorded in dedup (the same key at hop 1 later still forwards). Default accepts all |
-| Runner R1–R5 | `relay/RelayRunnerTest` | R1 `attach` without `want` → false, no engine made. R2 `want`+`attach` → `running == true`. R3 `stop()` returns only after `advertiser.stop(gen)` and `scanner.stop()` were recorded (the K4 precondition for S6-4). R4 with `stopCallsBack = true` → `stop()` returns at once; without → it returns after 2 000 ms virtual. R5 two consecutive runs → gens strictly increasing across runs |
+| Runner R1–R7 | `relay/RelayRunnerTest` | R1 `attach` without `want` → false, no engine made. R2 `want`+`attach` → `running == true`. R3 `stop()` returns only after `advertiser.stop(gen)` and `scanner.stop()` were recorded (the K4 precondition for S6-4). R4 with `stopCallsBack = true` → `stop()` returns at once; without → it returns after 2 000 ms virtual. R5 two consecutive runs → gens strictly increasing across runs. R6 engine events reach `RelayRunner.events`. R7 `stop()` after `detach()` still joins and waits |
+| System helpers | `relay/system/RelayServiceGateTest`, `relay/system/RelayEventLogLineTest` | Required permissions per SDK (31+ BT runtime, ≤ 30 fine location); one header-only log line per event type |
 
 ### 7.3 T-3.13 androidTest `relay/system/RelayServiceTest`
 - **Setup.**
@@ -788,8 +791,8 @@ Each checkpoint ends green on its verification command before the next starts. C
 |---|---|---|---|
 | 102.0 | Decisions recorded (§11). Doc updated for merged OSP-107 and [V6] | this doc | — |
 | 102.1 | `RelayEngineEvent.kt`, `RelayEngine.kt` (frame path incl. `relayAccepts` seam, advertise loop, scan loop through the shared throttle + restart policy, cancellation). `FakeBleAdvertiser` extension. `RelayEngineTestDoubles.kt`. `RelayEngineTest` T-3.1–3.4, 3.5 (i, ii), 3.7–3.11, E1–E10. `RelayPurityTest` allowlist (approved lines) | new relay files (Eren); `BroadcastTestDoubles.kt` (Eren); `RelayPurityTest.kt` (Kerem, approved) | `timeout 1500 ./gradlew testDebugUnitTest --tests 'com.connect.mobile.relay.*' --tests 'com.connect.mobile.sos.broadcast.*'`, then `timeout 1500 ./gradlew testDebugUnitTest lintDebug` |
-| 102.2 | `RelayRunner.kt`, `RelayServiceLauncher.kt`, `RelayRunnerTest` R1–R5. T-3.6 test in `RelayPurityTest` | new (Eren); `RelayPurityTest.kt` (Kerem, approved) | `timeout 1500 ./gradlew testDebugUnitTest lintDebug` |
-| 102.3 | `relay/system/`: `RelayService`, `RelayNotifications`, `RelayServiceGate`, `AndroidRelayServiceLauncher`, `RelayScanModes` + `RelayScanModesTest`. `RelayScanFilterContractTest` (T-3.5 iii, iv). Manifest entry. `ManifestComponentsTest` line. AppContainer new lines (existing `bleScanThrottle`). KDoc fix `AndroidBleAdvertiser.kt:42`. **Gate:** D2 (scanner instance) decided | new (Eren); manifest/test/AppContainer (approved lines) | `timeout 1500 ./gradlew testDebugUnitTest lintDebug assembleDebug` |
+| 102.2 | `RelayRunner.kt`, `RelayServiceLauncher.kt`, `RelayRunnerTest` R1–R7. T-3.6 test in `RelayPurityTest` | new (Eren); `RelayPurityTest.kt` (Kerem, approved) | `timeout 1500 ./gradlew testDebugUnitTest lintDebug` |
+| 102.3 | `relay/system/`: `RelayService`, `RelayNotifications`, `RelayServiceGate` (+ test), `AndroidRelayServiceLauncher`, `RelayEventLogLine` (+ test), `RelayScanModes` + `RelayScanModesTest`. `RelayScanFilterContractTest` (T-3.5 iii, iv). Manifest entry. `ManifestComponentsTest` line. AppContainer new lines (existing `bleScanThrottle`, own scanner per run, D2). KDoc fix `AndroidBleAdvertiser.kt:42` | new (Eren); manifest/test/AppContainer (approved lines) | `timeout 1500 ./gradlew testDebugUnitTest lintDebug assembleDebug` |
 | 102.4 | Debug trigger per Q5 (a): `src/debug/AndroidManifest.xml` + `src/debug/.../relay/debug/RelayDebugReceiver.kt`, no-op stub in `src/release`. androidTest `RelayServiceTest` (T-3.13) | new (Eren) | `timeout 1500 ./gradlew assembleDebug assembleRelease lintDebug` (release must not contain the receiver: `aapt2 dump xmltree` or `apkanalyzer manifest print` shows no `RelayDebugReceiver`). Then `timeout 1500 ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.connect.mobile.relay.system.RelayServiceTest` on the S24+. Screenshot |
 | 102.5 | Independent review; fixes; PR (T-3.13 screenshot in PR). T-3.14 three-phone session when the teammates meet (§7.4), then `docs/osp-102-phone-test.md` with evidence attached to Jira | docs (Eren) | Full `timeout 1500 ./gradlew testDebugUnitTest lintDebug assembleDebug` on the final head |
 
@@ -815,11 +818,7 @@ Each checkpoint ends green on its verification command before the next starts. C
 ---
 
 ## 10. Open questions for the story owner
-- **D2 Scanner instance for the relay** (102.3 only). Either the relay builds its own
-  `AndroidBleScanner(appContext, log, relayConfig.scanMode.toAndroidScanMode())`, or it shares the rescuer's
-  instance. Under discussion with the story owner; 102.1–102.2 do not depend on it.
-
-All other questions (Q1–Q14 of the draft) are decided; see §11.
+None. All questions (Q1–Q14 of the draft, D2) are decided; see §11.
 
 ---
 
@@ -830,6 +829,7 @@ Recorded 2026-12-15 by the story owner (Eren) unless noted. Q2 (OSP-107 strategy
 |---|---|---|
 | K1 | The relay keeps Manufacturer Specific Data (company 0xFFFF + "CN" magic/mask) with a **hardware ScanFilter** and scans **continuously** while active (20-min restart, F37). The deviation from the SOW's "service-data-filtered scanning" goes into the SOW change note ([V6] K1) | §4.6; the draft's duty-cycle question (old Q1) is dropped |
 | S6-8 | OSP-107 merged: `ble.scan.*` imports everywhere; the engine uses `AppContainer.bleScanThrottle`; no line in `rescuer/*` or `ble/scan/*` is touched; the draft's §5.2 options and checkpoint 102.6 are deleted | §5, §6.5, §8 |
+| D2 | (2026-12-17) The relay creates its **own** `ble.scan.system.AndroidBleScanner` for each engine run, with the relay's scan mode (`RelayScanMode` → `ScanSettings.SCAN_MODE_*`), never the rescuer's instance. `AppContainer.bleScanThrottle` stays the single shared throttle and is passed to the relay. Why: `AndroidBleScanner` keeps one active scan per instance, and its `start()`/`stop()` stop whatever that instance is running. With a shared instance a late rescuer `stop()` would silently kill the relay's scan (no `onError`, so the relay stays deaf until the 20-min restart). The scan mode is also fixed per instance, so `config.scanMode` (and S6-9's `relayConfig` override) could not apply | §5.1, §6.4, §6.5 |
 | Q3 | (c) Awaitable stop: `RelayRunner.stop()` = `cancelAndJoin` + wait ≤ 2 s for `onStopped` of the live set(s); `RelayServiceLauncher.stop()` is `suspend` | §3.3, §3.6 |
 | Q4 | (a) No `RelayLog` in S6-3; events only. Events carry every [V6] §6.4 field (D-V6 d) | §3.2, §3.5 |
 | Q5 | (a) Debug-only adb broadcast receiver in `src/debug` (+ no-op release stub); no teammate UI file | §8 102.4 |
