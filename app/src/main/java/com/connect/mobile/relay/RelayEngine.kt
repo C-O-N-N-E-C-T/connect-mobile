@@ -46,6 +46,8 @@ import java.util.concurrent.atomic.AtomicReference
  * (RelayScheduler KDoc), bu yüzden her başlatmada yeni motor + yeni dedup + yeni zamanlayıcı kurulur
  * (RelayRunner). [run] ikinci kez çağrılırsa IllegalStateException.
  *
+ * @param config bu motorun ayarları; her çalıştırmada yeniden okunabildiği için (OSP-108) relay_on günlüğü buradan
+ * alır ([RelayRunner.activeRun], OSP-103).
  * @param clock elapsedRealtime tabanlı saat; [scanThrottle]'ı kullanan herkesle AYNI taban olmalıdır (sınırlayıcı
  * geri giden zamanda geçmişini siler).
  * @param scanThrottle uygulama genelindeki tek tarama başlatma sınırlayıcısı (AppContainer.bleScanThrottle, S6-8).
@@ -58,7 +60,7 @@ import java.util.concurrent.atomic.AtomicReference
  * istisna yutulur (motor çökmez).
  */
 class RelayEngine(
-    private val config: RelayConfig,
+    val config: RelayConfig,
     private val scanner: BleScannerPort,
     private val advertiser: BleAdvertiserPort,
     private val dedup: RelayDedupCache,

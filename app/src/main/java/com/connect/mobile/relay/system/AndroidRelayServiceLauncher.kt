@@ -23,6 +23,8 @@ class AndroidRelayServiceLauncher(context: Context, private val runner: RelayRun
         }
     }
 
+    override fun adoptRestartedService() = runner.want()
+
     override suspend fun stop() {
         // Başlatma beklerken ya da arada yeni başlatma geldiyse stopService çağrılmaz (review R1/R2).
         lifecycle.requestStop {

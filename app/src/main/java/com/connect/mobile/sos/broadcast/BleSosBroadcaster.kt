@@ -66,6 +66,11 @@ class BleSosBroadcaster(
     private val buildPacket: (SosState.SosActive, PacketInputs, Int, Long) -> ByteArray = { active, inputs, bat, wall ->
         PacketBuilder.build(active, inputs, bat, wall).manufacturerData
     },
+    /**
+     * OSP-103 (S6-4, K4): YENİ bir SOS yayına çıkmadan önce beklenir (aktarıcı yayından ve taramadan çekilsin). En çok
+     * [GATE_TIMEOUT_MS]; süre dolsa ya da hata olsa da SOS yayını BAŞLAR. Aynı SOS'un güncellemelerinde çağrılmaz.
+     */
+    private val beforeSession: suspend () -> Unit = {},
 ) : SosBroadcaster {
 
     private sealed interface Cmd {
@@ -355,7 +360,24 @@ class BleSosBroadcaster(
         }
         // Farklı başlangıç zamanı = yeni SOS (arada stop gelmediyse): tam sıfırlama.
         if (s != null) endSession(s)
+        awaitBeforeSession()
         beginSession(active)
+    }
+
+    /** K4 kapısı: SOS'u asla engellemez (yalnızca aktörün kendi iptali yukarı atılır). */
+    private suspend fun awaitBeforeSession() {
+        try {
+            val passed = withTimeoutOrNull(GATE_TIMEOUT_MS) {
+                beforeSession()
+                true
+            }
+            if (passed == null) log.debug("sos broadcast gate timed out; starting anyway")
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            log.debug("sos broadcast gate failed: ${e.javaClass.simpleName}")
+        } catch (e: Exception) {
+            log.debug("sos broadcast gate failed: ${e.javaClass.simpleName}")
+        }
     }
 
     private suspend fun beginSession(active: SosState.SosActive) {
@@ -997,6 +1019,12 @@ class BleSosBroadcaster(
 
         /** R7: bu kadar süre yayında kalan setin kaybında merdiven baştan (5 sn) başlar. */
         const val LADDER_RESET_LIVE_MS = 60_000L
+
+        /**
+         * OSP-103: [beforeSession] en çok bu kadar bekletir. Aktarıcının durması en çok ~2 sn sürer; AC-01'in 5 sn'si ve
+         * komutun 10 sn'lik kilidi içinde kalır.
+         */
+        const val GATE_TIMEOUT_MS = 3_000L
 
         /** R1 (b): bir işlem için alınan kilidin süresi (üst sınır, işlem bekçisi 5 sn'den uzun). */
         const val WAKE_LOCK_MS = BroadcastWakeLock.MAX_TIMEOUT_MS

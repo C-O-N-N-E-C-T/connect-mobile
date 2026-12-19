@@ -9,13 +9,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.connect.mobile.relay.RelayEvent
 import com.connect.mobile.ui.AppModeViewModel
 import com.connect.mobile.ui.AppRoot
 import com.connect.mobile.ui.RescuerAuthRoute
 import com.connect.mobile.ui.RescuerAuthViewModel
+import com.connect.mobile.ui.RootUiState
 import com.connect.mobile.ui.mission.RescuerScanSection
 import com.connect.mobile.ui.mission.RescuerScanViewModel
 import com.connect.mobile.ui.readiness.ReadinessViewModel
@@ -25,6 +28,7 @@ import com.connect.mobile.ui.victim.VictimRoute
 import com.connect.mobile.ui.victim.relay.RelaySettingsViewModel
 import com.connect.mobile.victim.profile.VictimProfileViewModel
 import com.connect.mobile.ui.rescuer.victims.DebugVictimSeedButton
+import kotlinx.coroutines.launch
 
 /** OSP-73: BiometricPrompt yalnızca FragmentActivity üzerinde çalışır (ComponentActivity'nin alt sınıfı). */
 class MainActivity : FragmentActivity() {
@@ -46,6 +50,11 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         // OSP-85: 30 gün temizliği + günlük işin zamanlanması (arka planda, süreç başına bir kez).
         container.startLocalDataMaintenance()
+        // OSP-103 (S6-4): açık bırakılmış aktarım açılışta sürer; Kurtarıcı modunda durur (K3).
+        val relay = container.relayController
+        lifecycleScope.launch {
+            modeViewModel.state.collect { if (it is RootUiState.InMode) relay.send(RelayEvent.ModeChanged(it.mode)) }
+        }
         setContent {
             ConnectTheme {
                 AppRoot(

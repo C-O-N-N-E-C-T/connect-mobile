@@ -2,15 +2,15 @@
 
 Design: `docs/osp-102-design.md` §7.3, §7.4. Debug build only.
 
-## Relay trigger (debug builds)
-The app must be in the foreground when starting (Android 12+ may refuse a background FGS start).
+## Relay trigger
+Since OSP-103 the relay is started and stopped only on the relay screen in Victim mode (consent, then the switch). The
+adb receiver `RelayDebugReceiver` (`RELAY_START` / `RELAY_STOP`) was removed, because it bypassed the consent check. The
+results below from 2026-12-17 were taken with that receiver. Wherever the T-3.14 procedure says `RELAY_START`, use the
+switch.
 ```
-adb shell am broadcast -a com.connect.mobile.debug.RELAY_START -n com.connect.mobile/.relay.debug.RelayDebugReceiver
-adb shell am broadcast -a com.connect.mobile.debug.RELAY_STOP -n com.connect.mobile/.relay.debug.RelayDebugReceiver
 adb logcat -s CONNECT | grep "relay "
 ```
-`am broadcast` prints `data="started=true|false"` or `data="stopped=true"`. Notification 9103 ("Relaying SOS
-signals") must appear after start and disappear after stop.
+Notification 9103 ("Relaying SOS signals") must appear after start and disappear after stop.
 
 ## T-3.13 (one phone)
 ```

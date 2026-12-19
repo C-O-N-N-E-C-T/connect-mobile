@@ -51,6 +51,8 @@ object StandbyModule {
         log: AppLogger,
         // OSP-91 (K3): paketin kişi sayısı ve rıza verilmiş sağlık alanları (afetzede profili).
         packetInputs: PacketInputsSource,
+        // OSP-103 (K4): yeni SOS yayına çıkmadan önce aktarıcının durması beklenir (en çok 3 sn).
+        beforeSosBroadcast: suspend () -> Unit,
     ): StandbySosController {
         val appContext = context.applicationContext
         val store = DataStoreSosStateStore(produceFile = { appContext.preferencesDataStoreFile(DataStoreSosStateStore.FILE_NAME) })
@@ -80,6 +82,7 @@ object StandbyModule {
             wakeLock = AndroidBroadcastWakeLock(appContext),
             // Q3 takibi (§12.5): kalp atışı/evre için kesin olmayan allow-while-idle alarmı; izin ve manifest yok.
             wakeAlarm = AndroidBroadcastWakeAlarm(appContext, log),
+            beforeSession = beforeSosBroadcast,
         )
         val controller = StandbySosController(
             // Tek yazar: aktör ve zamanlayıcı aynı tek iş parçacıklı görünümde sırayla çalışır (§3.3).

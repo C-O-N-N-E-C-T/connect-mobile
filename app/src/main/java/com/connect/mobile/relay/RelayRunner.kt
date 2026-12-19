@@ -15,6 +15,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 
+/** OSP-103: çalışan motorun kimliği (süreç boyunca artan) ve GERÇEKTEN kullandığı ayarlar. */
+data class ActiveRun(val id: Int, val config: RelayConfig)
+
 /**
  * OSP-102 (S6-3): [RelayEngine]'in sahibi (saf Kotlin). Motor işi servis kapsamında başlatılır (Jira: "service
  * scope"), ama iş referansı burada tutulur; böylece S6-4 durdurmayı BEKLEYEBİLİR ([stop], K4). onDestroy
@@ -33,10 +36,14 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * @param engineFactory dinleyici ve kuşak kaynağıyla motor kurar (AppContainer).
  * @param stopConfirmMs [stop]'un son canlı setin onStopped'ını en çok bekleyeceği süre.
+ * @param onEvent OSP-103: motor olaylarının EŞZAMANLI alıcısı (günlük ve sayaçlar), çalıştırma kimliğiyle. [events]
+ * yavaş toplayıcıda en eski olayı kaybeder; bu kanca kaybetmez ve [stop] döndüğünde son olay da verilmiştir. Motorun
+ * coroutine'lerinden çağrılır, hızlı olmalıdır; fırlattığı istisnayı motor yutar.
  */
 class RelayRunner(
     private val engineFactory: (listener: (RelayEngineEvent) -> Unit, nextGeneration: () -> Int) -> RelayEngine,
     private val stopConfirmMs: Long = STOP_CONFIRM_MS,
+    private val onEvent: (runId: Int, event: RelayEngineEvent) -> Unit = { _, _ -> },
 ) {
     private val lock = Any()
     private val generations = AtomicInteger(0)
@@ -45,6 +52,13 @@ class RelayRunner(
 
     /** Motor işi çalışıyor mu (S6-4: Starting → Active). */
     val running: StateFlow<Boolean> = _running.asStateFlow()
+
+    private val _activeRun = MutableStateFlow<ActiveRun?>(null)
+
+    /** Çalışan motor; yoksa null. [running] ile aynı anda değişir (OSP-103). */
+    val activeRun: StateFlow<ActiveRun?> = _activeRun.asStateFlow()
+
+    private var lastRunId = 0
 
     private val _events = MutableSharedFlow<RelayEngineEvent>(
         extraBufferCapacity = EVENT_BUFFER_CAPACITY,
@@ -100,7 +114,12 @@ class RelayRunner(
         if (latest?.job?.isActive == true) return true
         runs.removeAll { it.job.isCompleted && it !== latest }
         val previous = runs.map { it.job }.filterNot { it.isCompleted }
-        val newEngine = engineFactory({ _events.tryEmit(it) }, { generations.incrementAndGet() })
+        val runId = ++lastRunId
+        val listener: (RelayEngineEvent) -> Unit = {
+            _events.tryEmit(it)
+            onEvent(runId, it)
+        }
+        val newEngine = engineFactory(listener) { generations.incrementAndGet() }
         val newJob = serviceScope.launch(start = CoroutineStart.LAZY) {
             for (old in previous) old.join()
             runSafely(newEngine)
@@ -108,9 +127,15 @@ class RelayRunner(
         val run = Run(newJob, newEngine)
         runs += run
         latest = run
+        _activeRun.value = ActiveRun(runId, newEngine.config)
         _running.value = true
         newJob.invokeOnCompletion {
-            synchronized(lock) { if (latest === run) _running.value = false }
+            synchronized(lock) {
+                if (latest === run) {
+                    _activeRun.value = null
+                    _running.value = false
+                }
+            }
         }
         newJob.start()
         !newJob.isCancelled
