@@ -39,6 +39,8 @@ class ScanPacketProcessor(
     private val elapsedClockMs: () -> Long,
     private val lruCapacity: Int = RescuerScanDefaults.LRU_CAPACITY,
     private val rssiSampleIntervalMs: Long = RescuerScanDefaults.RSSI_SAMPLE_INTERVAL_MS,
+    /** OSP-108 (S6-9): ExperimentHooks.rescuerAccepts; varsayılan (ve release) her hop'u kabul eder. */
+    private val rescuerAccepts: (hop: Int) -> Boolean = { true },
 ) {
     init {
         require(rssiSampleIntervalMs >= 0L) { "rssiSampleIntervalMs negatif olamaz: $rssiSampleIntervalMs" }
@@ -83,6 +85,11 @@ class ScanPacketProcessor(
 
             is DecodeResult.Ok -> {
                 val packet = decoded.packet
+                // OSP-108 (S6-9): deney hop süzgeci çözmeden SONRA, dedup'tan ÖNCE. Reddedilen kopya önbelleklere,
+                // DB'ye ve CSV'ye hiç girmez (sayacı debug kancasındadır). Release kancası her hop'u kabul eder.
+                if (!rescuerAccepts(packet.hopCount)) {
+                    return@withLock ScanFrameResult.FilteredHop(packet.hopCount)
+                }
                 val key = ScanKey(packet.sessionId, packet.seqNum, packet.segIdx)
                 val copyKey = CopyKey(key, direct = packet.hopCount == 0)
                 // Bastırma kontrolünden önce okunur: bastırılan kopya da örneğin LRU sırasını tazeler, böylece hâlâ

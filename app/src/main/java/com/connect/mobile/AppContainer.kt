@@ -58,8 +58,12 @@ import com.connect.mobile.sos.broadcast.system.AndroidBleAdvertiser
 import kotlin.random.Random
 import com.connect.mobile.readiness.StandbyReadiness
 import com.connect.mobile.readiness.system.AndroidReadinessProbe
+import com.connect.mobile.ble.scan.BleScannerPort
 import com.connect.mobile.ble.scan.ScanStartThrottle
 import com.connect.mobile.ble.scan.system.AndroidBleScanner
+import com.connect.mobile.experiment.ExperimentEnvironment
+import com.connect.mobile.experiment.ExperimentHooks
+import com.connect.mobile.experiment.ExperimentHooksProvider
 import com.connect.mobile.rescuer.scan.FileObservationLogSink
 import com.connect.mobile.rescuer.scan.RescuerScanController
 import com.connect.mobile.rescuer.scan.RescuerScanProbe
@@ -86,6 +90,7 @@ import com.connect.mobile.ui.RescuerAuthViewModel
 import com.connect.mobile.ui.mission.RescuerScanViewModel
 import com.connect.mobile.ui.victim.relay.RelaySettingsViewModel
 import com.connect.mobile.util.AppLogger
+import com.connect.mobile.sos.SosState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -192,10 +197,13 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
     // StandbyModule örneğinden ayrı kuşak tablosu); tarayıcı her çalıştırmada yeni ve aktarıcının tarama moduyla
     // kurulur, kurtarıcının örneği paylaşılmaz (D2). Tarama başlatma sınırlayıcısı uygulama genelindeki
     // bleScanThrottle'dır (S6-8). Üretimde S6-3'te kimse başlatmaz; S6-4 relayController'ı buna bağlar.
-    private val relayConfig = RelayConfig.DEFAULT
     private val relayAdvertiser: AndroidBleAdvertiser by lazy { AndroidBleAdvertiser(appContext, log) }
     val relayRunner: RelayRunner by lazy {
         RelayRunner(engineFactory = { listener, nextGeneration ->
+            // OSP-108 (S6-9): her başlatmada deney yapılandırması yeniden okunur; debug'da dosyadaki geçerli
+            // RelayConfig geçersiz kılmaları ve hop süzgeci uygulanır, release'te varsayılan + hepsi kabul.
+            experimentHooks.reloadConfig()
+            val relayConfig = experimentHooks.relayConfig(RelayConfig.DEFAULT)
             RelayEngine(
                 config = relayConfig,
                 scanner = AndroidBleScanner(appContext, log, relayConfig.scanMode.toAndroidScanMode()),
@@ -204,12 +212,36 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
                 scheduler = RelayScheduler(relayConfig, Random.Default),
                 clock = monotonicClock::elapsedRealtimeMillis, // kurtarıcının sınırlayıcı çağrılarıyla aynı taban
                 scanThrottle = bleScanThrottle,
+                relayAccepts = experimentHooks::relayAccepts,
                 nextGeneration = nextGeneration,
                 listener = listener,
             )
         })
     }
     val relayServiceLauncher: RelayServiceLauncher by lazy { AndroidRelayServiceLauncher(appContext, relayRunner) }
+
+    // OSP-108 (S6-9): deney kancaları. Debug'da gerçek (experiment_config.json, hop süzgeçleri, sentetik üreteç),
+    // release'te geçirgen (src/release). Ortam tembel okunur: sosController ve relayRunner burada kurulmaz.
+    val experimentHooks: ExperimentHooks by lazy {
+        ExperimentHooksProvider.create(object : ExperimentEnvironment {
+            override val appContext: Context get() = this@AppContainer.appContext
+            override val log: AppLogger get() = this@AppContainer.log
+            override fun sosState(): SosState = sosController.state.value
+            override fun relayActive(): Boolean = relayRunner.running.value
+            override fun elapsedRealtimeMs(): Long = monotonicClock.elapsedRealtimeMillis()
+        })
+    }
+
+    /** OSP-108: kurtarıcı taraması her başladığında [onStart] (deney yapılandırmasını yeniden okur), sonra asıl tarayıcı. */
+    private class ReloadingScanner(private val delegate: BleScannerPort, private val onStart: () -> Unit) : BleScannerPort by delegate {
+        override fun start(
+            onFrame: (companyId: Int, manufacturerData: ByteArray?, rssi: Int) -> Unit,
+            onError: (errorCode: Int) -> Unit,
+        ): Boolean {
+            onStart()
+            return delegate.start(onFrame, onError)
+        }
+    }
 
     private val autoRefreshController = AutoRefreshController(networkMonitor.isOnline, isForeground)
         .also { it.start(appScope) }
@@ -343,12 +375,14 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
         RescuerScanController(
             probe = rescuerScanProbe,
             host = AndroidRescuerScanHost(appContext),
-            scanner = AndroidBleScanner(appContext, log),
+            // OSP-108 (S6-9): tarama her başladığında deney yapılandırması yeniden okunur (release'te etkisiz).
+            scanner = ReloadingScanner(AndroidBleScanner(appContext, log)) { experimentHooks.reloadConfig() },
             processor = ScanPacketProcessor(
                 repository = victimRepository,
                 logSink = FileObservationLogSink(File(appContext.filesDir, "rescuer_logs/observations.csv")),
                 logger = log,
                 elapsedClockMs = monotonicClock::elapsedRealtimeMillis,
+                rescuerAccepts = experimentHooks::rescuerAccepts,
             ),
             throttle = bleScanThrottle,
             elapsedClockMs = monotonicClock::elapsedRealtimeMillis,

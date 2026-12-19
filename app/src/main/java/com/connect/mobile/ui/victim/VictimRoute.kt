@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.connect.mobile.experiment.DebugEntry
 import com.connect.mobile.sos.SosState
 import com.connect.mobile.ui.common.ModalSheet
 import com.connect.mobile.ui.common.modalTransition
@@ -60,6 +61,7 @@ fun VictimRoute(
     relayViewModel: RelaySettingsViewModel,
     onChangeMode: () -> Unit,
     modifier: Modifier = Modifier,
+    debugEntries: List<DebugEntry> = emptyList(),
 ) {
     val sosState by sosViewModel.state.collectAsStateWithLifecycle()
     val sosIdle = sosState is SosState.Off || sosState is SosState.Standby
@@ -67,6 +69,9 @@ fun VictimRoute(
     var profileRequested by rememberSaveable { mutableStateOf(false) }
     var relayRequested by rememberSaveable { mutableStateOf(false) }
     val showRelay = relayRequested && sosIdle
+    // OSP-108 (S6-9): açık debug penceresinin sırası (-1 = kapalı); yalnızca SOS boştayken (Off / Standby) açılır.
+    var debugRequested by rememberSaveable { mutableStateOf(-1) }
+    val openDebug = debugRequested.takeIf { sosIdle && it in debugEntries.indices }
     // SOS, Off/Standby dışına çıktı mı (geri dönüşte de bayrak bir kez daha sıfırlanır).
     var leftIdle by rememberSaveable { mutableStateOf(false) }
     val showChecklist = checklistRequested && sosIdle
@@ -77,6 +82,7 @@ fun VictimRoute(
             // Geri sayım/aktif SOS başladı ya da bitti: liste kapanır, "İyiyim" ana ekrana döner.
             checklistRequested = false
             relayRequested = false
+            debugRequested = -1
             readinessViewModel.clearBlocked()
         }
         leftIdle = !sosIdle
@@ -104,8 +110,10 @@ fun VictimRoute(
         if (now is SosState.Off || now is SosState.Standby) relayRequested = true
     }
     val closeRelay = { relayRequested = false }
+    val closeDebug = { debugRequested = -1 }
     BackHandler(enabled = showChecklist, onBack = closeChecklist)
     BackHandler(enabled = showRelay, onBack = closeRelay)
+    BackHandler(enabled = openDebug != null, onBack = closeDebug)
     BackHandler(enabled = profileRequested, onBack = closeProfile)
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -118,7 +126,7 @@ fun VictimRoute(
             },
             label = "victim-route",
             // Profil penceresi açıkken arka plan (ör. aktif SOS ve "SOS'u durdur") ekran okuyucuya görünmez.
-            modifier = if (profileRequested || showRelay) Modifier.clearAndSetSemantics { } else Modifier,
+            modifier = if (profileRequested || showRelay || openDebug != null) Modifier.clearAndSetSemantics { } else Modifier,
         ) { current ->
             when (current) {
                 VictimScreen.CHECKLIST -> ReadinessScreen(
@@ -146,6 +154,11 @@ fun VictimRoute(
                             onChecklist = openChecklist,
                             onProfile = openProfile,
                             onRelay = openRelay,
+                            debugEntries = debugEntries,
+                            onDebugEntry = { index ->
+                                val now = sosViewModel.state.value
+                                if (now is SosState.Off || now is SosState.Standby) debugRequested = index
+                            },
                         )
                     },
                 )
@@ -164,6 +177,23 @@ fun VictimRoute(
                     ScrimBlockingTouches()
                     ModalSheet {
                         RelayRoute(viewModel = relayViewModel, onClose = closeRelay)
+                    }
+                }
+            }
+        }
+
+        // OSP-108 (S6-9): debug "Experiment tools" penceresi (yalnızca debug derlemesinde giriş kutusu vardır).
+        AnimatedContent(
+            targetState = openDebug,
+            transitionSpec = modalTransition<Int?> { it != null },
+            label = "victim-debug",
+            modifier = if (profileRequested) Modifier.clearAndSetSemantics { } else Modifier,
+        ) { index ->
+            if (index != null) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ScrimBlockingTouches()
+                    ModalSheet {
+                        debugEntries[index].content(closeDebug)
                     }
                 }
             }

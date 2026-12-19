@@ -31,6 +31,7 @@ sealed interface RelayEngineEvent {
      * rx act=drop.
      * - [why] PARSE: başlık ayrıştırılamadı; [key], [hop], [ttl] null, [reject] dolu (log: parse:<RejectReason>).
      * - [why] TTL_EXHAUSTED / HOP_LIMIT: RelayRules.decide; STALE / QUEUE_FULL: RelayScheduler.offer.
+     * - [why] EXP_FILTER: deney süzgeci relayAccepts(hop) reddetti (OSP-108, yalnızca debug).
      * - [why] null: neden Kerem'in DropReason'ında yok, [local] doludur (bkz. [LocalDropReason]).
      */
     data class Dropped(
@@ -83,11 +84,7 @@ sealed interface RelayEngineEvent {
  * o zaman `why` null'dur).
  */
 enum class LocalDropReason {
-    /**
-     * Deney süzgeci relayAccepts(hop) reddetti (S6-9 exp_filter). DropReason'da henüz EXP_FILTER yok; S6-9 o değeri
-     * eklediğinde bunun yerini alabilir. Üretimde (varsayılan "hepsini kabul et") hiç oluşmaz.
-     */
-    HOP_FILTER,
+    // HOP_FILTER, OSP-108 (S6-9) ile DropReason.EXP_FILTER'a taşındı (Jira S6-9 madde 3).
 
     /** Çerçeve işlenirken beklenmeyen istisna (review R6): sayılır ve olay üretilir, motor çökmez. */
     INTERNAL_ERROR,

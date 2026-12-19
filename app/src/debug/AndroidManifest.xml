@@ -14,6 +14,13 @@
                 <action android:name="com.connect.mobile.debug.RELAY_STOP" />
             </intent-filter>
         </receiver>
+
+        <!-- OSP-108 (S6-9): sentetik SOS üreteci, yalnızca debug (release'te yok, AC-S6-9.5). Sahibi: Cansu.
+             Bildirim 9104. Yeni izin yok: connectedDevice ön plan servisi izinleri ana manifestte. -->
+        <service
+            android:name=".experiment.SyntheticSosService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 
 </manifest>
