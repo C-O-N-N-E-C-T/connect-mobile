@@ -179,7 +179,11 @@ class RelaySettingsViewModel(
 
     /**
      * Anahtar. Açarken: onay yoksa hiçbir şey yapılmaz (T-5.3); ön koşul eksikse yazılmaz, olay gitmez ve
-     * [RelayUiState.entryBlocked] gösterilir (AC-S6-5.4, AC-S6-5.7). Kapatma her zaman yazılır.
+     * [RelayUiState.entryBlocked] gösterilir (AC-S6-5.4, AC-S6-5.7). Açma yazması başarısızsa olay gitmez (AC-S6-5.9).
+     *
+     * Kapatma yönü güvenli tarafta kalır: yazma başarısız olsa da [RelayEvent.Disable] gider ve aktarım durur; hata
+     * yine gösterilir (saveError). Denetleyici kapatırken anahtarı kendisi de yazmayı dener (ekip kararı, OSP-103
+     * incelemesi).
      */
     fun setEnabled(enabled: Boolean) = guarded {
         if (enabled) {
@@ -193,16 +197,18 @@ class RelaySettingsViewModel(
             local.update { it.copy(entryBlocked = null) }
             controller.send(RelayEvent.Enable)
         } else {
-            if (!persist { store.setEnabled(false) }) return@guarded
-            local.update { it.copy(entryBlocked = null) }
+            if (persist { store.setEnabled(false) }) local.update { it.copy(entryBlocked = null) }
             controller.send(RelayEvent.Disable)
         }
     }
 
-    /** Onayı geri çeker (onay diyaloğundan sonra çağrılır). Önce depo, sonra ConsentWithdrawn (H4 / S5). */
+    /**
+     * Onayı geri çeker (onay diyaloğundan sonra çağrılır). Önce depo, sonra ConsentWithdrawn (H4 / S5). Yazma
+     * başarısız olsa da olay gider ([setEnabled] kapatma yönüyle aynı karar): aktarım durur, hata gösterilir ve onay
+     * depoda kaldığı için kullanıcı yeniden deneyebilir.
+     */
     fun withdrawConsent() = guarded {
-        if (!persist { store.withdrawConsent() }) return@guarded
-        local.update { it.copy(entryBlocked = null) }
+        if (persist { store.withdrawConsent() }) local.update { it.copy(entryBlocked = null) }
         controller.send(RelayEvent.ConsentWithdrawn)
     }
 
