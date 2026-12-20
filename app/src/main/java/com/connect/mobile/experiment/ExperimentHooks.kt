@@ -32,6 +32,13 @@ interface ExperimentHooks {
      * çağırır. Release'te hiçbir şey yapmaz.
      */
     fun reloadConfig() = Unit
+
+    /**
+     * OSP-108 düzeltmesi (K4, OSP-103 kapısı): telefonun kendi SOS'u yayına çıkmadan hemen önce çağrılır. Debug'da
+     * çalışan sentetik üreteç yayını durdurana kadar bekler (üreteç SOS'u görünce kendisi durur). Süre sınırını ÇAĞIRAN
+     * koyar (BleSosBroadcaster.GATE_TIMEOUT_MS). Release'te hemen döner.
+     */
+    suspend fun yieldToOwnSos() = Unit
 }
 
 /** Afetzede ana ekranında tam genişlikte bir debug kutusu ve dokununca açılan pencerenin içeriği. */

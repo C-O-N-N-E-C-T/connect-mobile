@@ -10,6 +10,7 @@ import com.connect.mobile.relay.system.RelayServiceGate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.io.File
 
@@ -166,6 +167,14 @@ class DebugExperimentHooks(
     }
 
     /** Servis sonuç bildirmeden yok edildiyse (ör. Stop) ekran "çalışıyor"da kalmasın. */
+    /**
+     * Çalışan (ya da istenmiş) üreteç bitene kadar bekler. Üreteç SOS'u görünce durur ([SyntheticAbort.SOS_STARTED]);
+     * "Finished" yayın kapatıldıktan SONRA yazılır. Servis henüz başlamadıysa kendi kapısı SOS'u görüp reddeder.
+     */
+    override suspend fun yieldToOwnSos() {
+        _synthetic.first { it !is SyntheticStatus.Running }
+    }
+
     internal fun onServiceGone() {
         _synthetic.update { if (it is SyntheticStatus.Running) SyntheticStatus.Idle else it }
     }
