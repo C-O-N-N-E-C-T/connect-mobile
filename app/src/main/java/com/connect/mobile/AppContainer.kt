@@ -97,6 +97,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -331,7 +332,14 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
             log,
             // OSP-91: BLE paketi afetzede profilinden beslenir (kişi sayısı, rıza verilmiş sağlık alanları).
             packetInputs = ProfilePacketInputs(victimProfileStore),
-            beforeSosBroadcast = { relayController.yieldToOwnSos() }, // OSP-103 (K4)
+            // OSP-103 (K4): aktarıcı; OSP-108 düzeltmesi: debug sentetik üreteci. İkisi paralel beklenir (süre sınırı
+            // yayıncıda, 3 sn).
+            beforeSosBroadcast = {
+                coroutineScope {
+                    launch { relayController.yieldToOwnSos() }
+                    launch { experimentHooks.yieldToOwnSos() }
+                }
+            },
         )
     }
 

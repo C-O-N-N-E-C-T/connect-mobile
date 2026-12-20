@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.SecureRandom
 import kotlin.random.asKotlinRandom
@@ -83,9 +84,16 @@ class SyntheticSosService : Service() {
         env.log.debug("OSP-108 synthetic start sessions=${schedule.sessions.size} rate=${config.ratePerMin}")
         job = scope.launch {
             val outcome = awake(config.durationMs + WAKE_LOCK_MARGIN_MS) { schedule.run() }
-            hooks.onSyntheticFinished(outcome)
-            env.log.debug("OSP-108 synthetic finished: $outcome")
-            stopSelf()
+            // OSP-108 düzeltmesi: bitiş ana iş parçacığında, onStartCommand ile sırayla. Durum "Finished" olmadan yeni
+            // Start verilemez (kapı Running'i reddeder). Sonra gelen Start bu adımdan sonra işlenir: job boşaltıldığı
+            // için "zaten çalışıyor" sayılmaz ve stopSelf(startId) daha yeni bir başlatmayı durdurmaz (stopSelf()
+            // durdururdu ve yeni çalışma sessizce kaybolurdu).
+            withContext(Dispatchers.Main.immediate) {
+                hooks.onSyntheticFinished(outcome)
+                env.log.debug("OSP-108 synthetic finished: $outcome")
+                job = null
+                stopSelf(startId)
+            }
         }
         return START_NOT_STICKY
     }

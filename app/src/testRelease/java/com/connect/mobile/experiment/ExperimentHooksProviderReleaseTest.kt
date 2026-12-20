@@ -6,6 +6,7 @@ import com.connect.mobile.relay.RelayConfig
 import com.connect.mobile.relay.RelayScanMode
 import com.connect.mobile.sos.SosState
 import com.connect.mobile.util.AppLogger
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -34,6 +35,7 @@ class ExperimentHooksProviderReleaseTest {
         assertSame(custom, hooks.relayConfig(custom))
         assertEquals(emptyList<DebugEntry>(), hooks.debugEntries)
         hooks.reloadConfig() // ortama dokunmaz (dokunsaydı error() atardı)
+        runBlocking { hooks.yieldToOwnSos() } // SOS kapısı release'te hiç beklemez
     }
 
     @Test fun t9_9_releaseHasNoDebugImplementationClasses() {

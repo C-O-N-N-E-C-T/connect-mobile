@@ -9,6 +9,10 @@ import com.connect.mobile.relay.RelayScanMode
 import com.connect.mobile.sos.SosState
 import com.connect.mobile.sos.TriggerSource
 import com.connect.mobile.util.AppLogger
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,6 +85,33 @@ class DebugExperimentHooksTest {
         // Hatalı dosyanın HİÇBİR alanı uygulanmaz (süzgeç de).
         assertTrue(hooks.relayAccepts(3))
         assertTrue("logcat uyarısı (Log.w)", warnings.any { "relayConfig" in it })
+    }
+
+    /**
+     * OSP-108 düzeltmesi (K4): kurbanın SOS kapısı, çalışan üreteç yayını durdurup "Finished" olana kadar bekler;
+     * üreteç çalışmıyorsa hemen döner. "Finished" SyntheticSchedule.run'ın finally'sinden (advertiser.stop) sonra yazılır.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun ownSosGateWaitsUntilTheGeneratorHasStopped() = runTest {
+        hooks.yieldToOwnSos() // Idle: beklemez
+
+        hooks.onSyntheticStarted(listOf(7L))
+        val gate = async { hooks.yieldToOwnSos() }
+        runCurrent()
+        assertFalse("üreteç yayındayken SOS bekler", gate.isCompleted)
+
+        hooks.onSyntheticFinished(SyntheticOutcome.Aborted(SyntheticAbort.SOS_STARTED))
+        runCurrent()
+        assertTrue(gate.isCompleted)
+
+        // Servis başlamadan SOS geldiyse servisin kapısı reddeder; bu da kapıyı açar.
+        hooks.onSyntheticStarted(emptyList())
+        val second = async { hooks.yieldToOwnSos() }
+        runCurrent()
+        assertFalse(second.isCompleted)
+        hooks.onSyntheticRefused(SyntheticRefusal.SOS_ACTIVE)
+        runCurrent()
+        assertTrue(second.isCompleted)
     }
 
     @Test fun debugBuildHasTheExperimentToolsEntry() {
