@@ -264,9 +264,9 @@ class RelaySettingsViewModelTest {
     }
 
     /**
-     * T-5.5 (AC-S6-5.5, FlakyConsentStore): açık ve Active iken geri çekme. İlk yazma IOException atar: olay
-     * gitmez. Yeniden denemede depo ÖNCE temizlenir (onay null, kapalı), SONRA ConsentWithdrawn; ekran onay
-     * sayfasına döner.
+     * T-5.5 (AC-S6-5.5, FlakyConsentStore): açık ve Active iken geri çekme. İlk yazma IOException atar: aktarım
+     * yine durur (ConsentWithdrawn gider, kapatma yönü), hata görünür, onay depoda kalır. Yeniden denemede depo ÖNCE
+     * temizlenir (onay null, kapalı), SONRA ConsentWithdrawn; ekran onay sayfasına döner.
      */
     @Test fun t5_5_withdrawWritesFirstThenNotifies() = runTest(dispatcher) {
         val r = rig(settings = consented.copy(enabled = true), relayState = RelayState.Active(3, 0, 0))
@@ -275,7 +275,8 @@ class RelaySettingsViewModelTest {
 
         r.vm.withdrawConsent()
         advanceUntilIdle()
-        assertTrue(r.controller.events.isEmpty())
+        assertEquals(listOf<RelayEvent>(RelayEvent.ConsentWithdrawn), r.controller.events)
+        assertTrue(r.vm.uiState.value.saveError)
         assertTrue(r.vm.uiState.value.hasConsent)
 
         r.vm.withdrawConsent()
@@ -284,17 +285,19 @@ class RelaySettingsViewModelTest {
         assertNull(stored.consentVersion)
         assertNull(stored.consentAtMs)
         assertFalse(stored.enabled)
-        assertEquals(listOf(0), r.store.eventsAtWrite)
-        assertEquals(listOf<RelayEvent>(RelayEvent.ConsentWithdrawn), r.controller.events)
+        assertEquals(listOf(1), r.store.eventsAtWrite) // yazma, ikinci bildirimden önce
+        assertEquals(listOf<RelayEvent>(RelayEvent.ConsentWithdrawn, RelayEvent.ConsentWithdrawn), r.controller.events)
         val ui = r.vm.uiState.value
+        assertFalse(ui.saveError)
         assertFalse(ui.hasConsent)
         assertFalse(ui.enabled)
         assertEquals(RelayState.Off, ui.relayState)
     }
 
     /**
-     * T-5.6 (AC-S6-5.9): acceptConsent, setEnabled(true), withdrawConsent yazmaları başarısız → hiçbir olay yok,
-     * saveError açık, önceki durum korunur. Sonraki başarılı yazma hatayı temizler.
+     * T-5.6 (AC-S6-5.9, açma yönü): acceptConsent ve setEnabled(true) yazmaları başarısız → hiçbir olay yok,
+     * saveError açık, önceki durum korunur. Sonraki başarılı yazma hatayı temizler. Kapatma yönü (setEnabled(false),
+     * withdrawConsent) bilerek farklıdır: disableWriteFailureStillStopsTheRelay, t5_5_withdrawWritesFirstThenNotifies.
      */
     @Test fun t5_6_writeFailureSendsNoEventAndKeepsState() = runTest(dispatcher) {
         val r = rig()
@@ -319,17 +322,30 @@ class RelaySettingsViewModelTest {
         assertFalse(r.vm.uiState.value.enabled)
         assertTrue(r.controller.events.isEmpty())
 
-        r.store.failNext = 1
-        r.vm.withdrawConsent()
-        advanceUntilIdle()
-        assertTrue(r.vm.uiState.value.saveError)
-        assertTrue(r.vm.uiState.value.hasConsent)
-        assertTrue(r.controller.events.isEmpty())
-
         r.vm.setEnabled(true)
         advanceUntilIdle()
         assertFalse(r.vm.uiState.value.saveError)
         assertEquals(listOf<RelayEvent>(RelayEvent.Enable), r.controller.events)
+    }
+
+    /**
+     * Ekip kararı (OSP-103 incelemesi): kapatma yazması başarısız olsa da Disable gider; gerçek denetleyici aktarımı
+     * durdurur. Hata gösterilir; depoda anahtar açık kaldığı için yeniden deneme mümkündür.
+     */
+    @Test fun disableWriteFailureStillStopsTheRelay() = runTest(dispatcher) {
+        val r = rig(settings = consented.copy(enabled = true), relayState = RelayState.Active(0, 0, 0))
+        r.store.failNext = 1
+        r.vm.setEnabled(false)
+        advanceUntilIdle()
+        assertEquals(listOf<RelayEvent>(RelayEvent.Disable), r.controller.events)
+        assertTrue(r.vm.uiState.value.saveError)
+        assertTrue("depo değişmedi", r.store.state.value.enabled)
+
+        r.vm.setEnabled(false)
+        advanceUntilIdle()
+        assertFalse(r.store.state.value.enabled)
+        assertFalse(r.vm.uiState.value.saveError)
+        assertEquals(listOf<RelayEvent>(RelayEvent.Disable, RelayEvent.Disable), r.controller.events)
     }
 
     /** Onay sayfasında anahtar yok: onay kabulü tek başına Enable göndermez (T-5.9: anahtar kapalı başlar). */
