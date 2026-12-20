@@ -86,6 +86,8 @@ class VictimSosService : Service() {
             return START_STICKY
         }
         controller?.onHostStarted()
+        // OSP-103: süreç arka planda yeniden doğduysa aktarıcı denetleyicisi de kurulur ve açık bırakılmışsa devam eder.
+        container.relayController
         // Review M3: servis yalnızca kendi giderdiği D8 nedenlerini kaldırır; diğer uyarılar kalır.
         notifications.update(SelfCheckRules::onHostStarted)
 

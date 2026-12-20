@@ -185,8 +185,8 @@ class JsonlBroadcastLog(
     companion object {
         const val SCHEMA_VERSION = 1
 
-        /** UTC, her zaman milisaniyeli (Instant.toString sıfır milisaniyeyi atardı). */
-        private val TS_FORMAT: DateTimeFormatter =
+        /** UTC, her zaman milisaniyeli (Instant.toString sıfır milisaniyeyi atardı). relay_log da kullanır (OSP-103). */
+        internal val TS_FORMAT: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
     }
 }

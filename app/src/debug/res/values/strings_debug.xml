@@ -28,6 +28,11 @@
     <string name="experiment_synthetic_running" translatable="false">Running. Sessions: %1$s</string>
     <string name="experiment_synthetic_completed" translatable="false">Finished (duration reached).</string>
     <string name="experiment_synthetic_failed" translatable="false">Stopped: advertising failed (%1$s).</string>
+    <string name="experiment_synthetic_failures" translatable="false">Failed packet updates: %1$d</string>
+    <string name="experiment_aborted_set_data" translatable="false">Stopped early: 3 packet updates in a row failed.</string>
+    <string name="experiment_aborted_bluetooth" translatable="false">Stopped early: Bluetooth was turned off.</string>
+    <string name="experiment_aborted_sos" translatable="false">Stopped early: this phone\'s SOS started.</string>
+    <string name="experiment_aborted_relay" translatable="false">Stopped early: relay started on this phone.</string>
     <string name="experiment_refused_sos" translatable="false">Refused: this phone\'s SOS is in countdown or active.</string>
     <string name="experiment_refused_relay" translatable="false">Refused: relay is active on this phone.</string>
     <string name="experiment_refused_running" translatable="false">Refused: the generator is already running.</string>

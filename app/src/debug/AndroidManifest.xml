@@ -3,18 +3,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
-        <!-- OSP-102 (S6-3, Q5 a): T-3.13/T-3.14 için aktarıcıyı adb ile başlatıp durduran alıcı. Sahibi: Eren.
-             DUMP izni yalnızca adb shell (ve sistem) tarafında vardır: başka uygulamalar tetikleyemez. -->
-        <receiver
-            android:name=".relay.debug.RelayDebugReceiver"
-            android:exported="true"
-            android:permission="android.permission.DUMP">
-            <intent-filter>
-                <action android:name="com.connect.mobile.debug.RELAY_START" />
-                <action android:name="com.connect.mobile.debug.RELAY_STOP" />
-            </intent-filter>
-        </receiver>
-
         <!-- OSP-108 (S6-9): sentetik SOS üreteci, yalnızca debug (release'te yok, AC-S6-9.5). Sahibi: Cansu.
              Bildirim 9104. Yeni izin yok: connectedDevice ön plan servisi izinleri ana manifestte. -->
         <service

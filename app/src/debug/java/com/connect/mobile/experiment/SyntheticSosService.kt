@@ -9,11 +9,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.connect.mobile.ConnectApplication
 import com.connect.mobile.R
 import com.connect.mobile.sos.broadcast.system.AndroidBleAdvertiser
+import com.connect.mobile.sos.broadcast.system.AndroidBluetoothStateSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +31,9 @@ import kotlin.random.asKotlinRandom
  * connectedDevice, exported=false). Bildirim 9104. Yayın, kurbanınkinden ve aktarıcınınkinden ayrı bir
  * [AndroidBleAdvertiser] örneğiyle yapılır; zamanlama [SyntheticSchedule]'dadır. durationMin dolunca ya da Stop ile
  * durur; her iki durumda da yayın kapatılır ve `stop` satırları yazılır.
+ *
+ * OSP-103: çalışırken kısmi uyandırma kilidi tutulur (ekran kapalıyken CPU uyursa seq'ler zamanında çıkmaz). Telefonun
+ * kendi SOS'u ya da aktarıcı başlarsa, Bluetooth kapanırsa çalışma [SyntheticOutcome.Aborted] ile biter.
  */
 class SyntheticSosService : Service() {
 
@@ -38,7 +43,8 @@ class SyntheticSosService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val hooks = (application as ConnectApplication).container.experimentHooks as? DebugExperimentHooks
+        val container = (application as ConnectApplication).container
+        val hooks = container.experimentHooks as? DebugExperimentHooks
         if (intent?.action == ACTION_STOP || hooks == null) return stopNow()
 
         // startForegroundService sözleşmesi: önce ön plan, sonra karar (izin yoksa kapı zaten reddetti).
@@ -53,8 +59,9 @@ class SyntheticSosService : Service() {
             return stopNow()
         }
         val env = hooks.environment()
+        val config = hooks.syntheticConfig()
         val schedule = SyntheticSchedule(
-            config = hooks.syntheticConfig(),
+            config = config,
             advertiser = AndroidBleAdvertiser(applicationContext, env.log),
             log = SyntheticLog(
                 append = SyntheticLog.fileAppender(File(filesDir, SyntheticLog.FILE_NAME)) {
@@ -65,11 +72,17 @@ class SyntheticSosService : Service() {
             ),
             clock = env::elapsedRealtimeMs,
             random = SecureRandom().asKotlinRandom(),
+            abortSignals = syntheticAbortSignals(
+                sos = container.sosController.state,
+                relayRunning = container.relayRunner.running,
+                radio = AndroidBluetoothStateSource(applicationContext).states(),
+            ),
+            onFailures = hooks::onSyntheticFailures,
         )
         hooks.onSyntheticStarted(schedule.sessions.map { it.sessionId })
-        env.log.debug("OSP-108 synthetic start sessions=${schedule.sessions.size} rate=${hooks.syntheticConfig().ratePerMin}")
+        env.log.debug("OSP-108 synthetic start sessions=${schedule.sessions.size} rate=${config.ratePerMin}")
         job = scope.launch {
-            val outcome = schedule.run()
+            val outcome = awake(config.durationMs + WAKE_LOCK_MARGIN_MS) { schedule.run() }
             hooks.onSyntheticFinished(outcome)
             env.log.debug("OSP-108 synthetic finished: $outcome")
             stopSelf()
@@ -83,6 +96,17 @@ class SyntheticSosService : Service() {
         (application as ConnectApplication).container.experimentHooks.let { (it as? DebugExperimentHooks)?.onServiceGone() }
         removeForeground()
         super.onDestroy()
+    }
+
+    /** [block] bitince, iptal edilince ya da en geç [timeoutMs] sonra kilit bırakılır. */
+    private suspend fun <T> awake(timeoutMs: Long, block: suspend () -> T): T {
+        val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+        lock.acquire(timeoutMs)
+        try {
+            return block()
+        } finally {
+            if (lock.isHeld) lock.release()
+        }
     }
 
     private fun stopNow(): Int {
@@ -133,6 +157,8 @@ class SyntheticSosService : Service() {
         const val ACTION_START = "com.connect.mobile.experiment.action.SYNTHETIC_START"
         const val ACTION_STOP = "com.connect.mobile.experiment.action.SYNTHETIC_STOP"
         const val CHANNEL_ID = "experiment_debug"
+        private const val WAKE_LOCK_TAG = "connect:synthetic-sos"
+        private const val WAKE_LOCK_MARGIN_MS = 60_000L
 
         /** Jira S6-9 madde 4; e4-relay-contracts §6 (9101/9102 kurban, 9103 aktarıcı). */
         const val NOTIFICATION_ID = 9104

@@ -107,6 +107,12 @@ fun ExperimentToolsScreen(hooks: DebugExperimentHooks, onClose: () -> Unit) {
 
         Section(stringResource(R.string.experiment_synthetic_title)) {
             Line(statusText(synthetic))
+            val failures = when (val s = synthetic) {
+                is SyntheticStatus.Running -> s.failures
+                is SyntheticStatus.Finished -> s.failures
+                else -> 0
+            }
+            if (failures > 0) Message(stringResource(R.string.experiment_synthetic_failures, failures), error = false)
             val running = synthetic is SyntheticStatus.Running
             Button(
                 onClick = hooks::startSynthetic,
@@ -199,5 +205,13 @@ private fun statusText(status: SyntheticStatus): String = when (status) {
     is SyntheticStatus.Finished -> when (val o = status.outcome) {
         SyntheticOutcome.Completed -> stringResource(R.string.experiment_synthetic_completed)
         is SyntheticOutcome.StartFailed -> stringResource(R.string.experiment_synthetic_failed, o.failure.toString())
+        is SyntheticOutcome.Aborted -> stringResource(
+            when (o.reason) {
+                SyntheticAbort.SET_DATA_FAILED -> R.string.experiment_aborted_set_data
+                SyntheticAbort.BLUETOOTH_OFF -> R.string.experiment_aborted_bluetooth
+                SyntheticAbort.SOS_STARTED -> R.string.experiment_aborted_sos
+                SyntheticAbort.RELAY_STARTED -> R.string.experiment_aborted_relay
+            },
+        )
     }
 }

@@ -19,15 +19,23 @@ import java.io.RandomAccessFile
  * (üretimde `Dispatchers.IO.limitedParallelism(1)`) sırayla yapılır. Her satır tek `write()` + `flush()`
  * ile eklenir (satır başına fsync yok). Her G/Ç hatası yutulur ve debug loglanır; günlük yayını asla
  * etkilemez, sonraki kayıt yeniden dener.
+ *
+ * OSP-103: aktarıcı günlüğü (relay_log.jsonl) aynı yazıcıyı kendi [fileName] ve [capacity] değeriyle kullanır;
+ * varsayılanlar broadcast_log içindir ve değişmedi.
  */
 class JsonlBroadcastLogWriter(
     private val dir: File,
     scope: CoroutineScope,
     private val log: AppLogger,
     private val maxBytes: Long = MAX_BYTES,
+    private val fileName: String = FILE_NAME,
+    capacity: Int = CAPACITY,
 ) : LineWriter {
 
-    private val lines = Channel<String>(capacity = CAPACITY, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val lines = Channel<String>(capacity = capacity, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Logcat'teki ad: "broadcast log" / "relay log". */
+    private val label = fileName.removeSuffix(".jsonl").replace('_', ' ')
 
     /** Açılan dosyanın kuyruğu (güç kesintisinden kalma yarım satır) bu süreçte denetlendi mi. */
     private var tailChecked = false
@@ -44,7 +52,7 @@ class JsonlBroadcastLogWriter(
 
     private fun write(line: String) {
         val bytes = (line + "\n").toByteArray(Charsets.UTF_8)
-        val current = File(dir, FILE_NAME)
+        val current = File(dir, fileName)
         try {
             if (!tailChecked) {
                 terminateTornTail(current)
@@ -65,7 +73,7 @@ class JsonlBroadcastLogWriter(
 
     private fun dropped(e: Exception) {
         tailChecked = false
-        log.debug("broadcast log write failed: ${e.javaClass.simpleName}; record dropped")
+        log.debug("$label write failed: ${e.javaClass.simpleName}; record dropped")
     }
 
     /** Dosya '\n' ile bitmiyorsa önce '\n' yazılır; sonraki kayıt her zaman yeni satırda başlar. */
@@ -79,13 +87,13 @@ class JsonlBroadcastLogWriter(
     }
 
     private fun rotate(current: File) {
-        val previous = File(dir, FILE_NAME + ROTATED_SUFFIX)
+        val previous = File(dir, fileName + ROTATED_SUFFIX)
         val rotated = (!previous.exists() || previous.delete()) && current.renameTo(previous)
         if (rotated) return
         // Review R15: `.1` silinemiyor ya da ad değiştirilemiyorsa her sonraki yazma da düşerdi ve günlük süreç
         // boyunca dururdu. Son çare: güncel dosya boşaltılır (eski satırlar kaybolur, 2 dosya / ~2 MiB sınırı
         // korunur). Boşaltma da başarısızsa IOException → kayıt düşer, sonraki kayıt yeniden dener.
-        log.debug("broadcast log rotation failed; current file truncated")
+        log.debug("$label rotation failed; current file truncated")
         FileOutputStream(current, false).use { }
     }
 

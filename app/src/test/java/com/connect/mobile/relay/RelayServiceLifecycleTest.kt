@@ -1,5 +1,6 @@
 package com.connect.mobile.relay
 
+import com.connect.mobile.relay.RelayServiceAction.ASK_CONTROLLER
 import com.connect.mobile.relay.RelayServiceAction.FOREGROUND_THEN_RUN
 import com.connect.mobile.relay.RelayServiceAction.FOREGROUND_THEN_STOP
 import com.connect.mobile.relay.RelayServiceAction.STOP_QUIETLY
@@ -171,12 +172,12 @@ class RelayServiceLifecycleTest {
         assertEquals(1, android.stopServices)
     }
 
-    /** R5: yapışkan yeniden başlatmada istenmiyorsa startForeground yok; START'ta sözleşme gereği var. */
+    /** R5: yapışkan yeniden başlatmada istenmiyorsa startForeground yok, denetleyiciye sorulur (OSP-103); START'ta sözleşme gereği var. */
     @Test fun reviewR5_foregroundOnlyWhenTheStartContractRequiresIt() = runTest {
         val rig = RunnerRig(this)
         val service = Instance(rig, backgroundScope)
 
-        assertEquals(STOP_QUIETLY, service.command(STICKY_RESTART))
+        assertEquals(ASK_CONTROLLER, service.command(STICKY_RESTART))
         assertEquals(FOREGROUND_THEN_STOP, service.command(START))
         assertEquals(STOP_QUIETLY, service.command(STOP))
         // İzin yok: 34 altında START'ta önce startForeground, 34+'da hiç (SecurityException).
@@ -188,6 +189,26 @@ class RelayServiceLifecycleTest {
         assertEquals(STOP_QUIETLY, service.command(STICKY_RESTART, granted = false, sdk = 33))
         assertFalse(rig.runner.isWanted())
         assertEquals(0, rig.enginesMade)
+    }
+
+    /** OSP-103: denetleyici onaylayınca servis motoru bağlar; arada durdurma geldiyse bağlayamaz (K4). */
+    @Test fun adoptedStickyRestartAttachesUnlessStoppedInBetween() = runTest {
+        val rig = RunnerRig(this)
+        val android = Android()
+        val service = Instance(rig, backgroundScope)
+        assertEquals(ASK_CONTROLLER, service.command(STICKY_RESTART))
+        assertFalse("sorulmadan bağlanamaz", rig.runner.attach(service.scope))
+
+        rig.runner.want() // AndroidRelayServiceLauncher.adoptRestartedService
+        rig.runner.serviceLifecycle.requestStop(android.stop) // kendi SOS'u araya girdi
+        assertFalse(rig.runner.attach(service.scope))
+        assertEquals(1, android.stopServices)
+        assertEquals(0, rig.enginesMade)
+
+        rig.runner.want()
+        assertTrue(rig.runner.attach(service.scope))
+        runCurrent()
+        assertTrue(rig.runner.running.value)
     }
 
     @Test fun actionStopClearsWantAndCancelsTheEngine() = runTest {

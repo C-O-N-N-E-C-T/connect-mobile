@@ -174,4 +174,43 @@ class RelayRunnerTest {
         assertFalse(rig.runner.running.value)
         oldScope.cancel()
     }
+
+    // --- OSP-103: çalıştırma kimliği, kullanılan ayar ve eşzamanlı olay kancası ---
+
+    @Test fun activeRunCarriesTheConfigTheEngineReallyUses() = runTest {
+        var config = RelayConfig(hopLimit = 3)
+        val rig = RunnerRig(this, config = { config })
+        assertEquals(null, rig.runner.activeRun.value)
+
+        startRun(rig)
+        config = RelayConfig(hopLimit = 4) // dosya çalışırken değişti: süren motoru etkilemez
+        assertEquals(ActiveRun(1, RelayConfig(hopLimit = 3)), rig.runner.activeRun.value)
+        rig.runner.stop()
+        assertEquals(null, rig.runner.activeRun.value)
+
+        startRun(rig)
+        assertEquals(ActiveRun(2, RelayConfig(hopLimit = 4)), rig.runner.activeRun.value)
+    }
+
+    @Test fun everyEventIsDeliveredWithItsRunIdBeforeStopReturns() = runTest {
+        val seen = mutableListOf<Pair<Int, RelayEngineEvent>>()
+        val rig = RunnerRig(this, onEvent = { id, e -> seen += id to e })
+        startRun(rig)
+        // events akışının 256'lık tamponundan çok daha fazla olay; toplayıcı yok.
+        repeat(1_000) {
+            rig.scanner.emit(packet())
+            runCurrent()
+        }
+        rig.runner.stop()
+        val atStop = seen.size
+        runCurrent()
+        assertEquals(atStop, seen.size)
+        assertEquals(999, seen.count { it.second is RelayEngineEvent.Duplicate })
+        assertEquals(setOf(1), seen.map { it.first }.toSet())
+
+        startRun(rig)
+        rig.scanner.emit(packet())
+        runCurrent()
+        assertEquals(2, seen.last().first)
+    }
 }

@@ -332,6 +332,7 @@ class BRig(
     attach: Boolean = true,
     broadcastLog: BroadcastLog? = null,
     buildPacket: ((SosState.SosActive, PacketInputs, Int, Long) -> ByteArray)? = null,
+    beforeSession: suspend () -> Unit = {},
 ) {
     val clock = JumpClock(scope.testScheduler)
     val radio = FakeBleAdvertiser()
@@ -356,6 +357,7 @@ class BRig(
         wakeLock = wake,
         wakeAlarm = alarm,
         buildPacket = buildPacket ?: { a, i, b, w -> PacketBuilder.build(a, i, b, w).manufacturerData },
+        beforeSession = beforeSession,
     )
 
     init {

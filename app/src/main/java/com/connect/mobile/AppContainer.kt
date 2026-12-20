@@ -42,9 +42,8 @@ import com.connect.mobile.data.supabase.NotConfiguredAuthGateway
 import com.connect.mobile.data.supabase.SupabaseAuthGateway
 import com.connect.mobile.data.supabase.SupabaseKtAuthGateway
 import com.connect.mobile.readiness.ReadinessProbe
-import com.connect.mobile.relay.FakeRelayController
+import com.connect.mobile.relay.DefaultRelayController
 import com.connect.mobile.relay.RelayConsentStore
-import com.connect.mobile.relay.RelayController
 import com.connect.mobile.relay.system.DataStoreRelayConsentStore
 import com.connect.mobile.relay.RelayConfig
 import com.connect.mobile.relay.RelayDedupCache
@@ -52,7 +51,10 @@ import com.connect.mobile.relay.RelayEngine
 import com.connect.mobile.relay.RelayRunner
 import com.connect.mobile.relay.RelayScheduler
 import com.connect.mobile.relay.RelayServiceLauncher
+import com.connect.mobile.relay.system.AndroidRelayEnvironment
 import com.connect.mobile.relay.system.AndroidRelayServiceLauncher
+import com.connect.mobile.relay.system.JsonlRelayLog
+import com.connect.mobile.relay.system.StickyBatteryReader
 import com.connect.mobile.relay.system.toAndroidScanMode
 import com.connect.mobile.sos.broadcast.system.AndroidBleAdvertiser
 import kotlin.random.Random
@@ -70,7 +72,7 @@ import com.connect.mobile.rescuer.scan.RescuerScanProbe
 import com.connect.mobile.rescuer.scan.ScanPacketProcessor
 import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanHost
 import com.connect.mobile.rescuer.scan.system.AndroidRescuerScanProbe
-import com.connect.mobile.sos.broadcast.system.AndroidBatteryReader
+import com.connect.mobile.sos.broadcast.system.AndroidBluetoothStateSource
 import com.connect.mobile.sos.standby.StandbyModule
 import com.connect.mobile.sos.SosController
 import com.connect.mobile.sos.SosEvent
@@ -173,9 +175,30 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
 
     fun newVictimProfileViewModel() = VictimProfileViewModel(store = victimProfileStore, sos = sosController)
 
-    // OSP-104 (S6-5): aktarıcı denetleyicisi. S6-4 gelene kadar SAHTE (tarama/yayın yok); S6-4 gerçeğini buraya
-    // takar, arayüz değişmez. Süreç başına tek örnek: ekran kapanıp açılınca durum korunur.
-    val relayController: RelayController by lazy { FakeRelayController() }
+    // OSP-104 (S6-5) / OSP-103 (S6-4): gerçek aktarıcı denetleyicisi. Süreç başına tek örnek: ekran kapanıp açılınca
+    // durum korunur. İlk erişim (MainActivity, VictimSosService, RelayService) açık bırakılmış aktarımı yeniden
+    // değerlendirir; arka planda reddedilen başlatma uygulama ön plana gelince yeniden denenir.
+    val relayController: DefaultRelayController by lazy {
+        DefaultRelayController(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
+            store = relayConsentStore,
+            environment = AndroidRelayEnvironment(
+                appContext, relayBattery, AndroidBluetoothStateSource(appContext), readinessProbe,
+            ),
+            sosState = sosController.state,
+            launcher = relayServiceLauncher,
+            activeRun = relayRunner.activeRun,
+            log = JsonlRelayLog(
+                writer = JsonlRelayLog.writer(
+                    appContext.filesDir, CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1)), log,
+                ),
+                wallClock = System::currentTimeMillis,
+                clock = monotonicClock,
+            ),
+            debug = log::debug,
+        ).also { relay -> appScope.launch { isForeground.collect { if (it) relay.onAppForeground() } } }
+    }
+    private val relayBattery by lazy { StickyBatteryReader(appContext) }
 
     // OSP-104 (S6-5): aktarıcı onayı ve anahtarı (files/datastore/relay_prefs.preferences_pb). Şifresiz: kişisel
     // ya da sağlık verisi yok, yalnızca onay sürümü/zamanı ve anahtar.
@@ -189,17 +212,17 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
     fun newRelaySettingsViewModel() = RelaySettingsViewModel(
         controller = relayController,
         store = relayConsentStore,
-        battery = AndroidBatteryReader(appContext),
+        battery = relayBattery, // OSP-103: denetleyiciyle aynı okuyucu
         probe = readinessProbe,
     )
 
     // OSP-102 (S6-3): aktarıcı motoru ve servis başlatıcısı. Yayıncı süreç boyunca tek AKTARICI örneğidir (kurbanın
     // StandbyModule örneğinden ayrı kuşak tablosu); tarayıcı her çalıştırmada yeni ve aktarıcının tarama moduyla
     // kurulur, kurtarıcının örneği paylaşılmaz (D2). Tarama başlatma sınırlayıcısı uygulama genelindeki
-    // bleScanThrottle'dır (S6-8). Üretimde S6-3'te kimse başlatmaz; S6-4 relayController'ı buna bağlar.
+    // bleScanThrottle'dır (S6-8). Yalnızca relayController başlatır ve durdurur (S6-4).
     private val relayAdvertiser: AndroidBleAdvertiser by lazy { AndroidBleAdvertiser(appContext, log) }
     val relayRunner: RelayRunner by lazy {
-        RelayRunner(engineFactory = { listener, nextGeneration ->
+        RelayRunner(onEvent = { runId, event -> relayController.onEngineEvent(runId, event) }, engineFactory = { listener, nextGeneration ->
             // OSP-108 (S6-9): her başlatmada deney yapılandırması yeniden okunur; debug'da dosyadaki geçerli
             // RelayConfig geçersiz kılmaları ve hop süzgeci uygulanır, release'te varsayılan + hepsi kabul.
             experimentHooks.reloadConfig()
@@ -308,6 +331,7 @@ class AppContainer(context: Context, val localData: LocalDataModule) {
             log,
             // OSP-91: BLE paketi afetzede profilinden beslenir (kişi sayısı, rıza verilmiş sağlık alanları).
             packetInputs = ProfilePacketInputs(victimProfileStore),
+            beforeSosBroadcast = { relayController.yieldToOwnSos() }, // OSP-103 (K4)
         )
     }
 

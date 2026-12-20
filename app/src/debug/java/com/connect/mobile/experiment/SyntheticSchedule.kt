@@ -6,7 +6,14 @@ import com.connect.mobile.sos.broadcast.BleAdvertiserPort
 import com.connect.mobile.sos.broadcast.BleCallbacks
 import com.connect.mobile.sos.broadcast.BleFailure
 import com.connect.mobile.sos.broadcast.BleStatus
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 /** Sentetik çalıştırmanın sonucu (debug ekranı gösterir). */
@@ -16,6 +23,9 @@ sealed interface SyntheticOutcome {
 
     /** Yayın başlatılamadı (start hatası ya da onStarted hata durumu). */
     data class StartFailed(val failure: BleFailure) : SyntheticOutcome
+
+    /** Süre dolmadan durduruldu (OSP-103). */
+    data class Aborted(val reason: SyntheticAbort) : SyntheticOutcome
 }
 
 /**
@@ -34,7 +44,16 @@ sealed interface SyntheticOutcome {
  *   (tek reklam kümesi), bekleyenler FIFO kuyrukta eşlenir.
  * - durationMin dolunca (tam `durationMs`'te) ya da iptalde `advertiser.stop` ve oturum başına `stop` satırı.
  *
+ * OSP-103 düzeltmeleri (normal zamanlama ve günlük şeması değişmedi):
+ * - Geç uyanılırsa (CPU uykusu) kaçırılan değişimler toplu gönderilmez: sıradaki `setData` saate göre GÜNCEL seq'i taşır;
+ *   hiç yayına çıkmayan seq'in `update` satırı olmaz.
+ * - İlk değişimden önce `onStarted` en çok [START_CONFIRM_MS] beklenir; hata ya da sessizlik hemen StartFailed'dir.
+ * - Arka arkaya [MAX_CONSECUTIVE_FAILURES] setData hatası ya da [abortSignals]'dan bir neden çalışmayı Aborted ile
+ *   bitirir.
+ *
  * @param clock elapsedRealtime tabanlı saat (testte sanal zaman; `delay` ile aynı taban).
+ * @param abortSignals çalışma sürerken dinlenir; ilk değer çalışmayı bitirir.
+ * @param onFailures başarısız setData sayısı her arttığında yeni toplam (geri çağrı iş parçacığından da gelebilir).
  */
 class SyntheticSchedule(
     private val config: SyntheticConfig,
@@ -43,6 +62,8 @@ class SyntheticSchedule(
     private val clock: () -> Long,
     random: Random,
     private val generation: Int = 1,
+    private val abortSignals: Flow<SyntheticAbort> = emptyFlow(),
+    private val onFailures: (Int) -> Unit = {},
 ) {
     /** Bu çalıştırmanın oturumları (kimlik + gövde). */
     val sessions: List<Session> = SyntheticPackets.sessionIds(config.sessions, random).mapIndexed { i, sid ->
@@ -62,7 +83,11 @@ class SyntheticSchedule(
     /** stop satırları yazıldıktan sonra gelen geç geri çağrılar günlüğe yazılmaz. */
     private var finished = false
 
-    @Volatile private var startStatus: BleStatus? = null
+    private val startStatus = MutableStateFlow<BleStatus?>(null)
+    private val abort = MutableStateFlow<SyntheticAbort?>(null)
+
+    /** Son başarılı setData'dan beri art arda hata sayısı ([lock] altında). */
+    private var consecutiveFailures = 0
 
     /** Başarısız setData sayısı (debug ekranı). */
     @Volatile var setDataFailures: Int = 0
@@ -70,8 +95,15 @@ class SyntheticSchedule(
 
     private val callbacks = object : BleCallbacks {
         override fun onStarted(generation: Int, status: BleStatus, txDbm: Int) {
-            startStatus = status
-            if (status == BleStatus.SUCCESS) log.onAir(sessions[0].sessionId, 1, PHASE, txDbm)
+            synchronized(lock) {
+                if (finished) return
+                if (status == BleStatus.SUCCESS) {
+                    lastAired[0] = maxOf(lastAired[0], 1)
+                    aired += sessions[0].sessionId to 1
+                    log.onAir(sessions[0].sessionId, 1, PHASE, txDbm)
+                }
+            }
+            startStatus.value = status
         }
 
         override fun onStopped(generation: Int) = Unit
@@ -80,14 +112,15 @@ class SyntheticSchedule(
             synchronized(lock) {
                 val (index, seq) = pending.removeFirstOrNull() ?: return
                 if (finished) return
-                if (status != BleStatus.SUCCESS) {
-                    setDataFailures++
+                if (status == BleStatus.SUCCESS) {
+                    consecutiveFailures = 0
+                    lastAired[index] = seq
+                    val s = sessions[index]
+                    if (aired.add(s.sessionId to seq)) log.update(s.sessionId, seq, PHASE)
                     return
                 }
-                lastAired[index] = seq
-                val s = sessions[index]
-                if (aired.add(s.sessionId to seq)) log.update(s.sessionId, seq, PHASE)
             }
+            setDataFailed()
         }
         override fun onParamsUpdated(generation: Int, status: BleStatus) = Unit
         override fun onEnabled(generation: Int, enabled: Boolean, status: BleStatus) = Unit
@@ -98,6 +131,13 @@ class SyntheticSchedule(
 
     /** Tek oturumda k. seq değişiminin anı: ⌈k · 60 000 / rate⌉. */
     private fun changeAt(k: Long): Long = (k * MINUTE_MS + config.ratePerMin - 1) / config.ratePerMin
+
+    /** k. yayın değişiminin anı (tek oturumda seq değişimi, çok oturumda dilim başı). */
+    private fun tickAt(k: Long): Long = if (sessions.size == 1) changeAt(k) else k * SLOT_MS
+
+    /** [elapsed] anında yayında olması gereken değişimin sırası ([tickAt]'in tersi). */
+    private fun tickDueAt(elapsed: Long): Long =
+        if (sessions.size == 1) elapsed * config.ratePerMin / MINUTE_MS else elapsed / SLOT_MS
 
     suspend fun run(): SyntheticOutcome {
         val t0 = clock()
@@ -112,23 +152,15 @@ class SyntheticSchedule(
             for (s in sessions) log.stop(s.sessionId, 0)
             return SyntheticOutcome.StartFailed(startFailure)
         }
-        synchronized(lock) {
-            lastAired[0] = 1
-            aired += first.sessionId to 1
-        }
         try {
-            var tick = 1L
-            while (true) {
-                startStatus?.takeIf { it != BleStatus.SUCCESS }?.let { return SyntheticOutcome.StartFailed(BleFailure.Status(it)) }
-                val at = if (sessions.size == 1) changeAt(tick) else tick * SLOT_MS
-                if (at >= config.durationMs) break
-                delayUntil(t0 + at)
-                val index = if (sessions.size == 1) 0 else (tick % sessions.size).toInt()
-                air(index, seqAt(at))
-                tick++
+            return coroutineScope {
+                val watcher = launch { abortSignals.collect { abort.compareAndSet(null, it) } }
+                try {
+                    runTicks(t0)
+                } finally {
+                    watcher.cancel()
+                }
             }
-            delayUntil(t0 + config.durationMs)
-            return SyntheticOutcome.Completed
         } finally {
             try {
                 advertiser.stop(generation)
@@ -142,6 +174,44 @@ class SyntheticSchedule(
         }
     }
 
+    private suspend fun runTicks(t0: Long): SyntheticOutcome {
+        awaitStart()?.let { return it }
+        var tick = 1L
+        while (tickAt(tick) < config.durationMs) {
+            waitUntil(t0 + tickAt(tick))?.let { return SyntheticOutcome.Aborted(it) }
+            // Geç uyanıldıysa kaçırılanlar atlanır; delay birkaç ms erken dönerse geri gidilmez.
+            tick = maxOf(tick, tickDueAt(clock() - t0))
+            if (tickAt(tick) >= config.durationMs) break
+            val index = if (sessions.size == 1) 0 else (tick % sessions.size).toInt()
+            air(index, seqAt(tickAt(tick)))
+            tick++
+        }
+        return waitUntil(t0 + config.durationMs)?.let { SyntheticOutcome.Aborted(it) } ?: SyntheticOutcome.Completed
+    }
+
+    /** null: yayında. onStarted hatası, sessizlik (Watchdog) ya da durdurma nedeni sonucu hemen verir. */
+    private suspend fun awaitStart(): SyntheticOutcome? {
+        if (startStatus.value == null) {
+            withTimeoutOrNull(START_CONFIRM_MS) {
+                combine(startStatus, abort) { started, aborted -> started != null || aborted != null }.first { it }
+            }
+        }
+        abort.value?.let { return SyntheticOutcome.Aborted(it) }
+        return when (val status = startStatus.value) {
+            BleStatus.SUCCESS -> null
+            null -> SyntheticOutcome.StartFailed(BleFailure.Watchdog)
+            else -> SyntheticOutcome.StartFailed(BleFailure.Status(status))
+        }
+    }
+
+    private fun setDataFailed() {
+        val total = synchronized(lock) {
+            if (++consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) abort.compareAndSet(null, SyntheticAbort.SET_DATA_FAILED)
+            ++setDataFailures
+        }
+        onFailures(total)
+    }
+
     private fun air(index: Int, seq: Int) {
         val s = sessions[index]
         // Geri çağrı eşzamanlı da gelebilir: istek, setData'dan önce kuyruğa girer.
@@ -153,19 +223,19 @@ class SyntheticSchedule(
             BleFailure.Other
         }
         if (failure != null) {
-            synchronized(lock) {
-                pending.remove(request)
-                setDataFailures++
-            }
+            synchronized(lock) { pending.remove(request) }
+            setDataFailed()
         }
     }
 
     private fun bytes(s: Session, seq: Int): ByteArray =
         SyntheticPackets.manufacturerData(s.sessionId, seq, s.body, config.ttl, config.hop)
 
-    private suspend fun delayUntil(target: Long) {
+    /** [target] anına kadar bekler; arada durdurma nedeni çıkarsa hemen onunla döner. */
+    private suspend fun waitUntil(target: Long): SyntheticAbort? {
         val wait = target - clock()
-        if (wait > 0L) delay(wait)
+        if (wait > 0L) withTimeoutOrNull(wait) { abort.first { it != null } }
+        return abort.value
     }
 
     companion object {
@@ -174,6 +244,11 @@ class SyntheticSchedule(
 
         /** sessions > 1 iken oturum başına yuva dilimi (Jira: "1 s each"). */
         const val SLOT_MS: Long = 1_000L
+
+        /** Yayının başladığı bu sürede onaylanmazsa çalışma StartFailed ile biter. */
+        const val START_CONFIRM_MS: Long = 2_000L
+
+        const val MAX_CONSECUTIVE_FAILURES: Int = 3
 
         private const val MINUTE_MS: Long = 60_000L
 

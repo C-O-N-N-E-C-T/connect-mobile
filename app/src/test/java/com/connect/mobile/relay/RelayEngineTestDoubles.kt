@@ -116,7 +116,12 @@ internal class EngineRig(
 
 /** RelayRunner testleri: yayıncı ve tarayıcı sahteleri bütün motorlarda ortaktır (üretimdeki tek örnekler gibi). */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class RunnerRig(scope: TestScope, stopCallsBack: Boolean = false) {
+internal class RunnerRig(
+    scope: TestScope,
+    stopCallsBack: Boolean = false,
+    config: () -> RelayConfig = { RelayConfig.DEFAULT },
+    onEvent: (Int, RelayEngineEvent) -> Unit = { _, _ -> },
+) {
     val clock: () -> Long = { scope.testScheduler.currentTime }
     val scanner = FakeRelayScanner()
     val advertiser = FakeBleAdvertiser().apply {
@@ -126,9 +131,9 @@ internal class RunnerRig(scope: TestScope, stopCallsBack: Boolean = false) {
     }
     val throttle = ScanStartThrottle()
     var enginesMade = 0
-    val runner = RelayRunner(engineFactory = { listener, nextGeneration ->
+    val runner = RelayRunner(onEvent = onEvent, engineFactory = { listener, nextGeneration ->
         enginesMade++
-        val config = RelayConfig.DEFAULT
+        val config = config()
         RelayEngine(
             config = config,
             scanner = scanner,

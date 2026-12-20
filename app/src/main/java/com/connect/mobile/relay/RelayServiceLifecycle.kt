@@ -17,6 +17,12 @@ enum class RelayServiceAction {
     /** startForeground çağırmadan durur. */
     STOP_QUIETLY,
 
+    /**
+     * OSP-103: yapışkan yeniden başlatma; startForeground'dan ÖNCE denetleyiciye sorulur
+     * (DefaultRelayController.onServiceRestarted). Sözleşme süresi yoktur: startForegroundService çağrılmadı.
+     */
+    ASK_CONTROLLER,
+
     /** startForeground çağırır (startForegroundService sözleşmesi), sonra durur. */
     FOREGROUND_THEN_STOP,
 
@@ -37,8 +43,9 @@ enum class RelayServiceAction {
  *   [requestStop] `stopService` çağırmaz.
  * - **R3:** reddedilen başlatma yalnızca kendi want'ını geri alır (öncesinde istenmiyorduysa); çalışan motoru
  *   asla iptal etmez.
- * - **R5:** yapışkan yeniden başlatmada istenmiyorsa startForeground hiç çağrılmaz (bildirim yanıp sönmez);
- *   startForegroundService ile gelen START'ta ise sözleşme gereği önce startForeground, sonra durma.
+ * - **R5:** yapışkan yeniden başlatmada istenmiyorsa denetleyiciye sorulur (OSP-103); o "hayır" derse
+ *   startForeground hiç çağrılmaz (bildirim yanıp sönmez). startForegroundService ile gelen START'ta ise sözleşme
+ *   gereği önce startForeground, sonra durma.
  *
  * Android çağrıları (startForegroundService / stopService) kilit altında, karar ile aynı atomik adımda yapılır:
  * eşzamanlı bir başlatma ile durdurma birbirinin kararını eskitmez.
@@ -113,7 +120,7 @@ class RelayServiceLifecycle internal constructor(private val runner: RelayRunner
                 }
                 !runner.isWanted() ->
                     if (command == RelayServiceCommand.STICKY_RESTART) {
-                        RelayServiceAction.STOP_QUIETLY
+                        RelayServiceAction.ASK_CONTROLLER
                     } else {
                         RelayServiceAction.FOREGROUND_THEN_STOP
                     }

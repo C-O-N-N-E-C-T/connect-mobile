@@ -17,12 +17,12 @@ import java.io.File
 sealed interface SyntheticStatus {
     data object Idle : SyntheticStatus
 
-    /** Servis istendi ya da yayın sürüyor; [sessionIds] yayın başlayınca dolar. */
-    data class Running(val sessionIds: List<Long>) : SyntheticStatus
+    /** Servis istendi ya da yayın sürüyor; [sessionIds] yayın başlayınca dolar. [failures]: başarısız setData sayısı. */
+    data class Running(val sessionIds: List<Long>, val failures: Int = 0) : SyntheticStatus
 
     data class Refused(val reason: SyntheticRefusal) : SyntheticStatus
 
-    data class Finished(val outcome: SyntheticOutcome) : SyntheticStatus
+    data class Finished(val outcome: SyntheticOutcome, val failures: Int = 0) : SyntheticStatus
 }
 
 /**
@@ -153,7 +153,12 @@ class DebugExperimentHooks(
     }
 
     internal fun onSyntheticFinished(outcome: SyntheticOutcome) {
-        _synthetic.value = SyntheticStatus.Finished(outcome)
+        _synthetic.update { SyntheticStatus.Finished(outcome, (it as? SyntheticStatus.Running)?.failures ?: 0) }
+    }
+
+    /** Geri çağrılar sırasız gelebilir: sayı geri gitmez. */
+    internal fun onSyntheticFailures(total: Int) {
+        _synthetic.update { if (it is SyntheticStatus.Running) it.copy(failures = maxOf(it.failures, total)) else it }
     }
 
     internal fun onSyntheticRefused(reason: SyntheticRefusal) {

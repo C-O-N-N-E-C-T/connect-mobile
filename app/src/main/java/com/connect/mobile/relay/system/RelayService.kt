@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
+import com.connect.mobile.AppContainer
 import com.connect.mobile.ConnectApplication
 import com.connect.mobile.relay.RelayServiceAction
 import com.connect.mobile.relay.RelayServiceCommand
@@ -24,14 +25,15 @@ import kotlinx.coroutines.launch
 /**
  * OSP-102 (S6-3, K10, AC-S6-3.6/3.7): aktarıcının kendi ön plan servisi (`connectedDevice`, exported=false,
  * bildirim 9103 / `relay_service`). Ne zaman çalışacağına karar vermez: başlatıcı ([AndroidRelayServiceLauncher])
- * isteyince motoru [RelayRunner.attach] ile servis kapsamında başlatır, durdurulunca bırakır (politika S6-4).
+ * isteyince motoru [RelayRunner.attach] ile servis kapsamında başlatır, durdurulunca bırakır (politika S6-4,
+ * DefaultRelayController).
  *
  * - İzin yoksa (OSP-87 L2 deseni) API 34 altında önce startForeground, sonra durur; 34+'da startForeground
  *   çağırmadan durur (yoksa SecurityException).
- * - Yapışkan yeniden başlatma (null intent) ya da arada gelen stop: runner istenmiyor → servis kendini durdurur
- *   (S6-4 burada denetleyiciye sormayı ekleyecek). Kararların hepsi saf [RelayServiceLifecycle]'dadır (review
- *   R1/R2/R5; JVM testli).
- * - S6-4'ün relay_log.jsonl'i gelene kadar motor olayları başlık düzeyinde logcat'e yazılır.
+ * - Arada gelen stop: runner istenmiyor → servis kendini durdurur. Yapışkan yeniden başlatma (null intent):
+ *   denetleyiciye sorulur (OSP-103); koşullar uygunsa ön plana geçip motoru bağlar, değilse sessizce durur.
+ *   Kararların hepsi saf [RelayServiceLifecycle]'dadır (review R1/R2/R5; JVM testli).
+ * - Motor olayları başlık düzeyinde logcat'e de yazılır (debug); kalıcı günlük relay_log.jsonl'dir.
  */
 class RelayService : Service() {
 
@@ -55,8 +57,7 @@ class RelayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val container = (application as ConnectApplication).container
-        val runner = container.relayRunner
-        val lifecycle = runner.serviceLifecycle
+        val lifecycle = container.relayRunner.serviceLifecycle
         val notifications = RelayNotifications(this).also { it.ensureChannel() }
         val command = when (intent?.action) {
             null -> RelayServiceCommand.STICKY_RESTART
@@ -70,8 +71,31 @@ class RelayService : Service() {
                 enterForeground(notifications.foreground())
                 return stopFor(startId)
             }
+            RelayServiceAction.ASK_CONTROLLER -> {
+                askController(container, startId)
+                return START_STICKY
+            }
             RelayServiceAction.FOREGROUND_THEN_RUN -> Unit
         }
+        return runInForeground(container, startId)
+    }
+
+    /** Cevap ana iş parçacığında işlenir ki onStartCommand/onDestroy ile araya girmesin; servis ölürse iş iptal olur. */
+    private fun askController(container: AppContainer, startId: Int) {
+        scope?.launch(Dispatchers.Main.immediate) {
+            if (container.relayController.onServiceRestarted()) {
+                runInForeground(container, startId)
+            } else {
+                // Ön plana hiç geçilmedi; arada gelen START'ın bildirimine dokunulmaz.
+                stopSelf(startId)
+            }
+        }
+    }
+
+    private fun runInForeground(container: AppContainer, startId: Int): Int {
+        val runner = container.relayRunner
+        val lifecycle = runner.serviceLifecycle
+        val notifications = RelayNotifications(this)
         if (!enterForeground(notifications.foreground())) {
             lifecycle.onForegroundFailed()
             return stopFor(startId)
